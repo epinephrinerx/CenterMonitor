@@ -61,8 +61,11 @@ void drawSourceTile(int x, const char* title, const uint16_t* icon, Src state) {
   const uint16_t frame = state == Src::Live ? TFT_CYAN : TFT_DARKGREY;
   const uint16_t ink = state == Src::Live ? TFT_WHITE : TFT_DARKGREY;
   tft.drawRoundRect(x, 118, 148, 115, 8, frame);
-  drawIcon(x + 3, 132, icon, state != Src::Live);
-  drawTitle(title, x + 52, 156, 88, ink);
+  drawIcon(x + (148 - APP_ICON_W) / 2, 126, icon, state != Src::Live);
+  const uint8_t font = tft.textWidth(title, 4) <= 140 ? 4 : 2;
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(ink, TFT_BLACK);
+  tft.drawString(title, x + 74, 188, font);
   drawDot(x + 20, 208, state);
   tft.setTextDatum(ML_DATUM);
   tft.setTextColor(ink, TFT_BLACK);
@@ -90,11 +93,15 @@ void menuDraw(Src sys, Src ai, const char* clockText) {
   drawTitle("CenterMonitor", 92, 58, 211, TFT_CYAN);
   tft.setTextDatum(ML_DATUM);
   tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.drawString("System", 94, 91, 2);
-  drawDot(151, 91, sys);
-  tft.drawString("AI", 176, 91, 2);
-  drawDot(203, 91, ai);
+  int sx = 80;  // right of the 2x2 grid icon (ends x=68), inside the tile border (x<=311)
+  tft.drawString("SystemMonitor", sx, 91, 2);
+  sx += tft.textWidth("SystemMonitor", 2) + 10;
+  drawDot(sx, 91, sys);
+  sx += 16;
+  tft.drawString("AIMonitor", sx, 91, 2);
+  sx += tft.textWidth("AIMonitor", 2) + 10;
+  drawDot(sx, 91, ai);
 
-  drawSourceTile(8, "System", ICON_SYS, sys);
-  drawSourceTile(164, "AI", ICON_AI, ai);
+  drawSourceTile(8, "SystemMonitor", ICON_SYS, sys);
+  drawSourceTile(164, "AIMonitor", ICON_AI, ai);
 }

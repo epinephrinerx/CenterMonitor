@@ -64,6 +64,10 @@
 
 ปุ่ม SystemMonitor / AIMonitor ในเมนูใช้ icon ของแอป PC ทั้งสองตัว (ดู `docs/specs/PHASE1.md` §11)
 
+> ชื่อที่ใช้ในหน้า Home ควรใช้ชื่อเต็ม คือ SystemMonitor กับ AIMonitor
+
+ปุ่มและบรรทัดสถานะในเมนูใช้ชื่อเต็ม SystemMonitor / AIMonitor
+
 ## R-CM-002 · หน้า CenterMonitor: pet + การแจ้งเตือน, CPU/GPU/RAM และโควตา AI ในจอเดียว
 
 | | |
