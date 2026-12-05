@@ -663,6 +663,8 @@ void uiDiagNextSubPage() {
 
 bool uiIsDiag() { return g_diagMode; }
 
+TFT_eSprite* uiPetSprite() { return okPet ? &sPet : nullptr; }
+
 bool uiHitFooter(int x, int y) {
   (void)x;
   return y >= A_FOOT.y;

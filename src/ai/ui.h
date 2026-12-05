@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include <stdint.h>
+#include <TFT_eSPI.h>
 #include "model.h"
 #include "controls.h"
 
@@ -39,4 +40,9 @@ bool uiPaused();
 // รูปแบบการแสดงผล (R-003): gauge หรือ bar; ค่าเปลี่ยนจริง → ล้างและวาดพื้นที่เนื้อหาใหม่ในรอบถัดไป
 void uiSetStyle(uint8_t style);
 uint8_t uiStyle();
+
+// ใช้ร่วมกับหน้า Center: โลโก้ service (size 20 หรือ 14) และสีระดับ
+void drawLogo(TFT_eSprite& s, const Provider& p, int cx, int cy, int size);
+void drawLogo(TFT_eSprite& s, const Provider& p, int cx, int cy, int size, uint16_t bg, uint16_t ink);
+uint16_t severityColor(uint8_t sev);
 }  // namespace aiv

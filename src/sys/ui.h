@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include <stdint.h>
+#include <TFT_eSPI.h>
 
 #include "diag.h"
 #include "feed.h"
@@ -26,4 +27,7 @@ void uiDiagNextSubPage();
 bool uiIsDiag();
 bool uiHitFooter(int x, int y);
 bool uiHitDiagPage(int x, int y);
+
+// Pet sprite 160x140 for the Center screen; nullptr when it could not be allocated.
+TFT_eSprite* uiPetSprite();
 }  // namespace sysv

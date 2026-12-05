@@ -112,3 +112,35 @@ bool countdownText(uint32_t reset, uint32_t now, bool session, char* unit, char*
   }
   return true;
 }
+
+// ---------- เฟส 2A §5 เลือกหน้าต่างของหมวด ----------
+namespace {
+char lower(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c; }
+
+bool equalsNoCase(const char* s, const char* word) {
+  for (; *s && *word; s++, word++)
+    if (lower(*s) != *word) return false;
+  return *s == '\0' && *word == '\0';
+}
+
+bool containsNoCase(const char* s, const char* word) {
+  const size_t n = strlen(word);
+  for (; *s; s++) {
+    size_t i = 0;
+    while (i < n && s[i] && lower(s[i]) == word[i]) i++;
+    if (i == n) return true;
+  }
+  return false;
+}
+}  // namespace
+
+int pickWindow(const char* const* titles, uint8_t n, uint8_t cat) {
+  static const char* const WORDS[2] = {"session", "weekly"};
+  if (titles == nullptr || n == 0 || cat > 1) return -1;
+  const char* word = WORDS[cat];
+  for (uint8_t i = 0; i < n; i++)
+    if (titles[i] != nullptr && equalsNoCase(titles[i], word)) return i;
+  for (uint8_t i = 0; i < n; i++)
+    if (titles[i] != nullptr && containsNoCase(titles[i], word)) return i;
+  return -1;
+}

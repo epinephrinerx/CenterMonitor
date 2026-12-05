@@ -59,3 +59,7 @@ int barFillWidth(int trackW, bool hasPct, float pct, int minW);
 // ---------- เฟส 2 §1.3 ข้อความนับถอยหลัง ----------
 // คืน false = ไม่แสดง (reset หรือ now เป็น 0, หรือ buffer ไม่พร้อม)
 bool countdownText(uint32_t reset, uint32_t now, bool session, char* unit, char* compact, size_t n);
+
+// ---------- เฟส 2A §5 เลือกหน้าต่างของหมวด ----------
+// cat: 0 = Session, 1 = Weekly; คืน index ที่ชื่อเท่ากับคำของหมวด (ไม่สนตัวพิมพ์) ไม่มีก็อันแรกที่ชื่อมีคำนั้น; ไม่พบ → -1
+int pickWindow(const char* const* titles, uint8_t n, uint8_t cat);

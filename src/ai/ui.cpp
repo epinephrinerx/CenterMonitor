@@ -234,7 +234,9 @@ void fitText(TFT_eSprite& s, char* text, int maxW, uint8_t font) {
 }
 
 // โลโก้จากไฟล์ของแต่ละบริการ (src/logos.h) ผสม alpha กับพื้นของช่อง; size 20 หรือ 14
-void drawLogo(TFT_eSprite& s, const Provider& p, int cx, int cy, int size) {
+}  // namespace
+
+void drawLogo(TFT_eSprite& s, const Provider& p, int cx, int cy, int size, uint16_t bg, uint16_t ink) {
   const bool big = size >= 20;
   const uint8_t* alpha = nullptr;
   const uint16_t* color = nullptr;  // nullptr = mask ขาวดำ วาดด้วยสีตัวอักษรของช่อง
@@ -251,7 +253,7 @@ void drawLogo(TFT_eSprite& s, const Provider& p, int cx, int cy, int size) {
   const int x0 = cx - n / 2, y0 = cy - n / 2;
   if (!alpha) {
     // บริการอื่น: วงกลมพร้อมอักษรตัวแรก
-    s.fillSmoothCircle(cx, cy, n / 2, C_ACCENT, cc.bg);
+    s.fillSmoothCircle(cx, cy, n / 2, C_ACCENT, bg);
     char letter[2] = {shortName(p)[0], 0};
     s.setTextDatum(MC_DATUM);
     s.setTextColor(rgb(0xffffff), C_ACCENT);
@@ -261,10 +263,16 @@ void drawLogo(TFT_eSprite& s, const Provider& p, int cx, int cy, int size) {
   for (int i = 0; i < n * n; i++) {
     uint8_t a = pgm_read_byte(&alpha[i]);
     if (!a) continue;
-    uint16_t fg = color ? pgm_read_word(&color[i]) : cc.ink;
-    s.drawPixel(x0 + i % n, y0 + i / n, a == 255 ? fg : s.alphaBlend(a, fg, cc.bg));
+    uint16_t fg = color ? pgm_read_word(&color[i]) : ink;
+    s.drawPixel(x0 + i % n, y0 + i / n, a == 255 ? fg : s.alphaBlend(a, fg, bg));
   }
 }
+
+void drawLogo(TFT_eSprite& s, const Provider& p, int cx, int cy, int size) {
+  drawLogo(s, p, cx, cy, size, cc.bg, cc.ink);
+}
+
+namespace {
 
 // ขนาดโลโก้ที่คู่กับฟอนต์ชื่อ
 int logoSize(uint8_t font) { return font == 4 ? 20 : 14; }
@@ -768,4 +776,6 @@ void uiRender(const UiState& st) {
     drawGauge(p, w, cat, L, hasSub, nameFont, rowX0 + col * L.cellW, y0 + row * L.cellH, st.epochNow);
   }
 }
+
+uint16_t severityColor(uint8_t sev) { return C_SEV[sev > SEV_CRITICAL ? SEV_CRITICAL : sev]; }
 }  // namespace aiv

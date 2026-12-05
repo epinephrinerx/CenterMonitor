@@ -8,7 +8,8 @@
 
 #include "ai/model.h"
 #include "ai/ui.h"
-#include "center_stub.h"
+#include "alert.h"
+#include "center_view.h"
 #include "controls.h"
 #include "diag.h"
 #include "feed.h"
@@ -86,19 +87,44 @@ static void setLed(bool r, bool g, bool b) {
   digitalWrite(LED_B, b ? LOW : HIGH);
 }
 
-static void updateLed(bool stale) {
-  aiv::Severity worst = aiv::SEV_NORMAL;
-  if (hasSnap && !stale) {
-    for (int i = 0; i < snap.count; i++) {
-      if (snap.p[i].stale) continue;
-      for (int j = 0; j < snap.p[i].count; j++) {
-        worst = (aiv::Severity)max<uint8_t>(
-            worst, aiv::effectiveSeverity(snap.p[i].w[j]));
-      }
-    }
+static alert::Item alerts[16];
+static uint8_t alertCount = 0;
+static alert::Led alertLed = alert::Led::Off;
+
+static void worseWindow(const aiv::Provider& p, alert::QuotaIn& q) {
+  q.sev = 0;
+  q.hasPct = false;
+  q.pct = 0.0f;
+  const uint8_t n = p.count > aiv::MAX_WINDOWS ? aiv::MAX_WINDOWS : p.count;
+  for (uint8_t i = 0; i < n; i++) {
+    const aiv::QuotaWindow& w = p.w[i];
+    const uint8_t sev = aiv::effectiveSeverity(w);
+    const bool hasPct = w.hasPct && !isnan(w.pct);
+    const bool better = i == 0 || sev > q.sev ||
+                        (sev == q.sev && hasPct && (!q.hasPct || w.pct > q.pct));
+    if (!better) continue;
+    q.sev = sev;
+    q.hasPct = hasPct;
+    q.pct = hasPct ? w.pct : 0.0f;
   }
-  if (worst == aiv::SEV_CRITICAL) setLed(1, 0, 0);
-  else if (worst >= aiv::SEV_HIGH) setLed(1, 1, 0);
+}
+
+static void updateAlerts(uint32_t now) {
+  alert::SysIn s{everLive, sysState(everLive, lastLive, now) == Src::Lost,
+                 live.cpu, live.gpu, live.cpu_temp, live.gpu_temp};
+  alert::AiIn a{};
+  a.live = hasSnap;
+  a.lost = aiState(hasSnap, (now - frameMs) / 1000) == Src::Lost;
+  a.count = hasSnap ? min<uint8_t>(snap.count, 6) : 0;
+  for (uint8_t i = 0; i < a.count; i++) {
+    a.q[i].name = snap.p[i].name;
+    a.q[i].stale = snap.p[i].stale;
+    worseWindow(snap.p[i], a.q[i]);
+  }
+  alertCount = alert::collect(s, a, alerts, 16);
+  alertLed = alert::ledFor(alerts, alertCount);
+  if (alertLed == alert::Led::Red) setLed(1, 0, 0);
+  else if (alertLed == alert::Led::Yellow) setLed(1, 1, 0);
   else setLed(0, 0, 0);
 }
 
@@ -255,8 +281,10 @@ static void pollSerial() {
 static void goTo(Screen s) {
   if (screen == s) return;
   if (screen == Screen::Ai) aiv::uiReleaseSprites();
+  if (screen == Screen::Center) centerLeave();
   screen = s;
   redraw = true;
+  if (s == Screen::Center) centerEnter();
   if (s == Screen::System) {
     sysv::uiRotationChanged();
   }
@@ -283,11 +311,17 @@ static void renderMenuOrCenter(uint32_t now) {
   static char drawnClock[8] = "";
   Src ss = sysState(everLive, lastLive, now);
   Src as = aiState(hasSnap, (now - frameMs) / 1000);
+  if (screen == Screen::Center) {
+    CenterIn in{everLive ? &live : nullptr, ss, hasSnap ? &snap : nullptr, as,
+                now, alerts, alertCount, alertLed};
+    centerDraw(in, clock, redraw);
+    redraw = false;
+    return;
+  }
   bool changed = redraw || strcmp(clock, drawnClock) != 0;
   if (screen == Screen::Menu) changed = changed || ss != drawnSys || as != drawnAi;
   if (changed) {
-    if (screen == Screen::Menu) menuDraw(ss, as, clock);
-    else centerDraw(clock);
+    menuDraw(ss, as, clock);
     drawnSys = ss;
     drawnAi = as;
     strlcpy(drawnClock, clock, sizeof drawnClock);
@@ -303,7 +337,6 @@ static void renderAi(uint32_t now) {
                     hasSnap ? snap.now + since : 0, since,
                     hasSnap && since >= 180};
     aiv::uiRender(st);
-    updateLed(st.linkStale);
     renderAt = now;
     aiDirty = false;
     redraw = false;
@@ -386,6 +419,7 @@ static void shortTap(int x, int y) {
   } else if (homeHit(x, y)) goTo(Screen::Menu);
   else if (screen == Screen::Ai) tapAi(x, y);
   else if (headerHit(x, y, tft.width()) == HIT_ROTATE) rotate();
+  else if (centerHitPet(x, y)) sysv::petViewTap();
 }
 
 static void handleTouch(uint32_t now) {
@@ -459,8 +493,7 @@ static void tickSecond(uint32_t now) {
   if (haveClock) {
     sysv::uiSetClock(feed::clockNow(anchorEpoch, anchorMs, now), true);
   }
-  bool stale = hasSnap && (now - frameMs) / 1000 >= 180;
-  updateLed(stale);
+  updateAlerts(now);
 }
 
 void loop() {
