@@ -1,0 +1,178 @@
+"""PHASE2B §6: config load/save (path argument keeps tests off the real %APPDATA%)."""
+import json
+
+import pytest
+
+from tools.bridge import config
+
+from conftest import get
+
+
+def test_defaults_when_file_missing(tmp_path):
+    c = config.load(tmp_path / "missing" / "bridge.json")
+    assert get(c, "board") == "COM5"
+    assert get(c, "sys") == "COM21"
+    assert get(c, "ai") == "COM23"
+    assert get(c, "autostart") is True
+
+
+def test_missing_file_is_not_created_by_load(tmp_path):
+    p = tmp_path / "bridge.json"
+    config.load(p)
+    assert not p.exists()
+
+
+def test_corrupt_file_gives_defaults_and_is_not_deleted(tmp_path):
+    p = tmp_path / "bridge.json"
+    p.write_bytes(b'{"board": "COM9", oops not json')
+    c = config.load(p)
+    assert (get(c, "board"), get(c, "sys"), get(c, "ai"), get(c, "autostart")) == ("COM5", "COM21", "COM23", True)
+    assert p.exists()
+    assert p.read_bytes() == b'{"board": "COM9", oops not json'
+
+
+def test_binary_garbage_and_empty_file_give_defaults(tmp_path):
+    for i, blob in enumerate((b"\xff\xfe\x00\x01", b"")):
+        p = tmp_path / f"b{i}.json"
+        p.write_bytes(blob)
+        c = config.load(p)
+        assert get(c, "board") == "COM5" and get(c, "autostart") is True
+        assert p.exists()
+
+
+def test_save_then_load_roundtrip(tmp_path):
+    p = tmp_path / "bridge.json"
+    c = config.load(p)
+    for k, v in (("board", "COM7"), ("sys", "COM30"), ("ai", ""), ("autostart", False)):
+        if isinstance(c, dict):
+            c[k] = v
+        else:
+            setattr(c, k, v)
+    config.save(c, p)
+    assert p.exists()
+    c2 = config.load(p)
+    assert get(c2, "board") == "COM7"
+    assert get(c2, "sys") == "COM30"
+    assert get(c2, "ai") == ""
+    assert get(c2, "autostart") is False
+
+
+def test_saved_file_format(tmp_path):
+    p = tmp_path / "bridge.json"
+    config.save(config.load(p), p)
+    data = json.loads(p.read_text(encoding="utf-8"))
+    assert data == {"board": "COM5", "sys": "COM21", "ai": "COM23", "autostart": True}
+
+
+def test_save_creates_missing_folder(tmp_path):
+    p = tmp_path / "CenterMonitor" / "deep" / "bridge.json"
+    config.save(config.load(p), p)
+    assert p.exists()
+
+
+def test_save_overwrites_corrupt_file(tmp_path):
+    p = tmp_path / "bridge.json"
+    p.write_text("not json at all")
+    config.save(config.load(p), p)
+    assert json.loads(p.read_text(encoding="utf-8"))["board"] == "COM5"
+
+
+def test_autostart_preserved_false_and_true(tmp_path):
+    for val in (False, True):
+        p = tmp_path / f"a{val}.json"
+        p.write_text(json.dumps({"board": "COM5", "sys": "COM21", "ai": "COM23", "autostart": val}))
+        c = config.load(p)
+        assert get(c, "autostart") is val
+        config.save(c, p)
+        assert json.loads(p.read_text())["autostart"] is val
+
+
+def test_load_existing_file_values(tmp_path):
+    p = tmp_path / "bridge.json"
+    p.write_text(json.dumps({"board": "COM8", "sys": "", "ai": "COM40", "autostart": False}))
+    c = config.load(p)
+    assert (get(c, "board"), get(c, "sys"), get(c, "ai"), get(c, "autostart")) == ("COM8", "", "COM40", False)
+
+
+def test_default_path_uses_appdata_not_real(tmp_path, monkeypatch):
+    """With path=None the file lives under %APPDATA%\\CenterMonitor (conftest redirects APPDATA)."""
+    appdata = tmp_path / "appdata"
+    config.save(config.load(), None)
+    assert (appdata / "CenterMonitor" / "bridge.json").exists()
+
+
+@pytest.mark.parametrize("raw", ["[]", '["COM5"]', '"x"', "null", "123", "true", "false"])
+def test_non_object_json_returns_defaults_and_keeps_file(tmp_path, raw):
+    p = tmp_path / "bridge.json"
+    p.write_text(raw, encoding="utf-8")
+    c = config.load(p)
+    assert (get(c, "board"), get(c, "sys"), get(c, "ai"), get(c, "autostart")) == (
+        "COM5", "COM21", "COM23", True
+    )
+    assert p.exists()
+    assert p.read_text(encoding="utf-8") == raw
+
+
+def test_partial_json_missing_keys_fall_back_to_defaults(tmp_path):
+    p_empty = tmp_path / "empty_obj.json"
+    p_empty.write_text("{}", encoding="utf-8")
+    c0 = config.load(p_empty)
+    assert (get(c0, "board"), get(c0, "sys"), get(c0, "ai"), get(c0, "autostart")) == (
+        "COM5", "COM21", "COM23", True
+    )
+
+    p_board = tmp_path / "board_only.json"
+    p_board.write_text('{"board": "COM9"}', encoding="utf-8")
+    c1 = config.load(p_board)
+    assert (get(c1, "board"), get(c1, "sys"), get(c1, "ai"), get(c1, "autostart")) == (
+        "COM9", "COM21", "COM23", True
+    )
+
+    p_tail = tmp_path / "tail_only.json"
+    p_tail.write_text('{"ai": "", "autostart": false}', encoding="utf-8")
+    c2 = config.load(p_tail)
+    assert (get(c2, "board"), get(c2, "sys"), get(c2, "ai"), get(c2, "autostart")) == (
+        "COM5", "COM21", "", False
+    )
+
+
+@pytest.mark.parametrize("bad_obj", [
+    {"board": 123, "autostart": "false"},
+    {"board": None, "sys": ["COM21"], "ai": 99, "autostart": 0},
+    {"board": True, "sys": {"p": "COM21"}, "ai": 1.5, "autostart": ""},
+    {"autostart": None},
+])
+def test_wrong_value_types_fall_back_to_defaults(tmp_path, bad_obj):
+    p = tmp_path / "bad_types.json"
+    raw = json.dumps(bad_obj)
+    p.write_text(raw, encoding="utf-8")
+    c = config.load(p)
+    assert (get(c, "board"), get(c, "sys"), get(c, "ai"), get(c, "autostart")) == (
+        "COM5", "COM21", "COM23", True
+    )
+    assert p.exists()
+    assert p.read_text(encoding="utf-8") == raw
+
+
+def test_load_accepts_utf8_bom(tmp_path):
+    p = tmp_path / "bom.json"
+    payload = {"board": "COM11", "sys": "COM25", "ai": "", "autostart": False}
+    p.write_bytes(b"\xef\xbb\xbf" + json.dumps(payload).encode("utf-8"))
+    c = config.load(p)
+    assert (get(c, "board"), get(c, "sys"), get(c, "ai"), get(c, "autostart")) == (
+        "COM11", "COM25", "", False
+    )
+
+
+def test_save_is_atomic_safe_valid_json_and_no_leftover_tmp(tmp_path):
+    folder = tmp_path / "cfg_dir"
+    p = folder / "bridge.json"
+    folder.mkdir()
+    # Pre-populate with a much larger payload so non-truncating / partial writes would corrupt JSON
+    p.write_text(json.dumps({"board": "COM1" + "0" * 2000, "sys": "COM21", "ai": "COM23", "autostart": True}),
+                 encoding="utf-8")
+    cfg = {"board": "COM6", "sys": "", "ai": "COM23", "autostart": False}
+    config.save(cfg, p)
+    parsed = json.loads(p.read_text(encoding="utf-8"))
+    assert parsed == cfg
+    assert list(folder.iterdir()) == [p]

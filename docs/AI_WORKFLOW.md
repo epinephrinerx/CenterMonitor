@@ -77,6 +77,7 @@
 
 **บันทึกการสลับ (2026-12-05 14:35):** WO1 (agy Gemini 4 Hydrogen) รันแบบ headless ไม่ได้ — ถูกปฏิเสธ permission ของคำสั่งก่อนแก้ไฟล์ใด ๆ สองครั้ง (รวมรอบที่ใส่ allow-list แล้ว) → งานเฟส 1 สลับไป WO2 (Codex GPT-6-Luna) session ที่สอง ตามกติกาสลับ Writing Owner · Inspector (agy) ยังใช้ได้เพราะอ่านไฟล์อย่างเดียว
 บันทึกการสลับ (2026-12-05 15:30): Codex ชนโควตาถึง 17:59 → ผู้ใช้สั่งตั้ง WO3 = Claude Code subagent Sonnet 5.5 · Medium ชั่วคราว และให้งาน Test Author ช่วงนี้ไปที่ Test Author สำรอง (agy Gemini 4 Carbon) เพื่อไม่ให้ WO3 กับ Test Author ใช้โมเดลเดียวกัน · Reviewer2 ของเฟส 2B รอ Codex กลับมา
+บันทึกการสลับ (2026-12-05 16:10): ผู้ใช้สั่ง "ใช้ตัวเดียวได้เลยครับ" → เฟส 2B ปิดด้วย Reviewer1 ตัวเดียว ไม่รอ Reviewer2 (Codex ชนโควตา)
 
 ### ขอบเขตการทำงานของ agent
 
