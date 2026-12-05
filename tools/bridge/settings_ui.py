@@ -1,8 +1,11 @@
 import threading
+import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
 
 from serial.tools import list_ports
+
+from . import autostart
 
 
 class SettingsWindow:
@@ -59,9 +62,14 @@ class SettingsWindow:
             box.set(initial.get(key, ""))
             fields[key] = box
 
-        error = tk.StringVar()
-        ttk.Label(root, textvariable=error, foreground="red", wraplength=380).grid(
+        auto_value = tk.BooleanVar(master=root, value=autostart.is_enabled() if getattr(sys, "frozen", False)
+                                   else bool(initial.get("autostart", True)))
+        ttk.Checkbutton(root, text="Start with Windows", variable=auto_value).grid(
             row=3, column=0, columnspan=2, padx=10, sticky="w")
+
+        error = tk.StringVar(master=root)
+        ttk.Label(root, textvariable=error, foreground="red", wraplength=380).grid(
+            row=4, column=0, columnspan=2, padx=10, sticky="w")
 
         def refresh():
             ports = [f"{p.device} — {p.description}" for p in list_ports.comports()]
@@ -71,10 +79,11 @@ class SettingsWindow:
 
         def save():
             values = {k: box.get().split()[0] if box.get().strip() else "" for k, box in fields.items()}
+            values["autostart"] = auto_value.get()
             if not values["board"]:
                 error.set("Board port cannot be blank.")
                 return
-            used = [v.casefold() for v in values.values() if v]
+            used = [values[k].casefold() for k in ("board", "sys", "ai") if values[k]]
             if len(used) != len(set(used)):
                 error.set("Each configured port must be different.")
                 return
@@ -85,9 +94,9 @@ class SettingsWindow:
                 return
             root.destroy()
 
-        ttk.Button(root, text="Refresh ports", command=refresh).grid(row=4, column=0, padx=10, pady=10)
+        ttk.Button(root, text="Refresh ports", command=refresh).grid(row=5, column=0, padx=10, pady=10)
         actions = ttk.Frame(root)
-        actions.grid(row=4, column=1, padx=10, pady=10, sticky="e")
+        actions.grid(row=5, column=1, padx=10, pady=10, sticky="e")
         ttk.Button(actions, text="Save", command=save).pack(side="left", padx=4)
         ttk.Button(actions, text="Cancel", command=root.destroy).pack(side="left", padx=4)
         root.protocol("WM_DELETE_WINDOW", root.destroy)

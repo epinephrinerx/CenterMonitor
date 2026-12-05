@@ -27,3 +27,11 @@ python -m tools.bridge --no-tray    # console status every 10 s, Ctrl+C to quit
 ```
 
 `--board`, `--sys` and `--ai` override the saved ports for that run only. Tests: `python -m pytest tools/bridge/tests -q`. Real com0com pairs and a real board are not covered by the tests.
+
+## Windows installer
+
+Install Python 3.11+, PlatformIO, bridge dependencies (`pip install -r tools/bridge/requirements.txt`), and Inno Setup 6. Run `pwsh -File installer/build.ps1` using PowerShell 7 from the repository. It stops on errors and creates `installer/Output/CenterMonitor-Setup-<version>.exe`; the signed com0com archive is checked against the embedded SHA256 on every build.
+
+Run the installer as administrator, choose the physical board port, and select the optional firmware flash task. Close SystemMonitor/AIMonitor serial apps using that port first. The finish page reports the actual virtual ports to configure in each monitor; collisions can move them beyond COM20/COM22. If Windows blocks the com0com driver, setup continues and reports that manual driver installation is required.
+
+Right-click the tray icon for **Flash firmware…** or **Settings…** (including **Start with Windows**). Flash accepts the bundled firmware folder or a single application `.bin`; it does not erase NVS. A standalone `CenterMonitorBridge.exe --flash --port COM5` starts flashing and waits for you to close the result window. Uninstall removes only recorded virtual pairs whose names still match, removes startup registration and shared defaults, and preserves `%APPDATA%\CenterMonitor`. It removes com0com only if this installer installed it and no pairs remain.

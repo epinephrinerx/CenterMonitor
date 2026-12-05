@@ -32,7 +32,7 @@ def _menu_row(label, side):
     return f"{label} {side['port']}: {detail}"
 
 
-def run_tray(bridge, open_settings, quit_callback):
+def run_tray(bridge, open_settings, quit_callback, open_flash=None):
     initial = bridge.status()
     first_color = overall_color(initial, time.monotonic())
     icon = pystray.Icon("CenterMonitor bridge", _icon_image(first_color), "CenterMonitor bridge")
@@ -65,6 +65,7 @@ def run_tray(bridge, open_settings, quit_callback):
         pystray.MenuItem(board_row, None, enabled=False),
         pystray.MenuItem(sys_row, None, enabled=False),
         pystray.MenuItem(ai_row, None, enabled=False),
+        *([pystray.MenuItem("Flash firmware…", lambda i, item: open_flash())] if open_flash else []),
         pystray.MenuItem("Settings…", lambda i, item: open_settings()),
         pystray.MenuItem(lambda item: "Stop bridge" if bridge.status()["running"] else "Start bridge", start_stop),
         pystray.MenuItem("Quit", quit_app),

@@ -1,3 +1,5 @@
 pyserial
 pystray
 Pillow
+esptool>=5,<6
+pyinstaller>=6

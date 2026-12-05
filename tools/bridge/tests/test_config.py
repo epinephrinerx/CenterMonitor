@@ -176,3 +176,78 @@ def test_save_is_atomic_safe_valid_json_and_no_leftover_tmp(tmp_path):
     parsed = json.loads(p.read_text(encoding="utf-8"))
     assert parsed == cfg
     assert list(folder.iterdir()) == [p]
+
+
+# ---------------------------------------------------- PHASE3 §4.3 / §11.7 defaults.json fallback
+def _defaults(tmp_path, obj="default"):
+    p = tmp_path / "pd" / "defaults.json"
+    p.parent.mkdir(exist_ok=True)
+    if obj == "default":
+        obj = {"board": "COM9", "sys": "COM31", "ai": "COM33", "autostart": False}
+    p.write_text(obj if isinstance(obj, str) else json.dumps(obj), encoding="utf-8")
+    return p
+
+
+def _cfg4(c):
+    return tuple(get(c, k) for k in ("board", "sys", "ai", "autostart"))
+
+
+def test_defaults_path_used_when_user_file_missing(tmp_path):
+    d = _defaults(tmp_path)
+    c = config.load(tmp_path / "nope" / "bridge.json", defaults_path=d)
+    assert _cfg4(c) == ("COM9", "COM31", "COM33", False)
+
+
+def test_user_file_wins_over_defaults(tmp_path):
+    d = _defaults(tmp_path)
+    p = tmp_path / "bridge.json"
+    p.write_text(json.dumps({"board": "COM7", "sys": "COM21", "ai": "COM23", "autostart": True}))
+    assert _cfg4(config.load(p, defaults_path=d)) == ("COM7", "COM21", "COM23", True)
+
+
+def test_path_none_falls_back_to_programdata(tmp_path, monkeypatch):
+    pd = tmp_path / "ProgramData"
+    (pd / "CenterMonitor").mkdir(parents=True)
+    (pd / "CenterMonitor" / "defaults.json").write_text(
+        json.dumps({"board": "COM12", "sys": "COM41", "ai": "COM43", "autostart": False}))
+    monkeypatch.setenv("ProgramData", str(pd))
+    monkeypatch.setenv("PROGRAMDATA", str(pd))
+    assert _cfg4(config.load()) == ("COM12", "COM41", "COM43", False)
+
+
+def test_explicit_path_without_defaults_path_ignores_programdata(tmp_path, monkeypatch):
+    pd = tmp_path / "ProgramData"
+    (pd / "CenterMonitor").mkdir(parents=True)
+    (pd / "CenterMonitor" / "defaults.json").write_text(json.dumps({"board": "COM12"}))
+    monkeypatch.setenv("ProgramData", str(pd))
+    monkeypatch.setenv("PROGRAMDATA", str(pd))
+    assert _cfg4(config.load(tmp_path / "nope.json")) == ("COM5", "COM21", "COM23", True)
+
+
+@pytest.mark.parametrize("raw", ["{broken", "[]", '"x"', "", "null"])
+def test_corrupt_defaults_gives_code_values(tmp_path, raw):
+    d = _defaults(tmp_path, raw)
+    assert _cfg4(config.load(tmp_path / "nope.json", defaults_path=d)) == ("COM5", "COM21", "COM23", True)
+
+
+def test_missing_defaults_file_gives_code_values(tmp_path):
+    assert _cfg4(config.load(tmp_path / "nope.json", defaults_path=tmp_path / "none.json")) == (
+        "COM5", "COM21", "COM23", True)
+
+
+def test_path_none_no_programdata_file_gives_code_values(tmp_path, monkeypatch):
+    monkeypatch.setenv("ProgramData", str(tmp_path / "empty"))
+    monkeypatch.setenv("PROGRAMDATA", str(tmp_path / "empty"))
+    assert _cfg4(config.load()) == ("COM5", "COM21", "COM23", True)
+
+
+def test_partial_defaults_fill_rest_from_code(tmp_path):
+    d = _defaults(tmp_path, {"board": "COM9"})
+    assert _cfg4(config.load(tmp_path / "nope.json", defaults_path=d)) == ("COM9", "COM21", "COM23", True)
+
+
+def test_load_with_defaults_does_not_create_user_file(tmp_path):
+    d = _defaults(tmp_path)
+    p = tmp_path / "bridge.json"
+    config.load(p, defaults_path=d)
+    assert not p.exists()

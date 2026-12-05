@@ -162,7 +162,7 @@
 
 | | |
 |---|---|
-| สถานะ | ✅ ตกลงแล้ว — ผู้ใช้รับรอง 2026-12-05 |
+| สถานะ | 🧪 รอตรวจรับ — pytest 231 ผ่าน · mutant 11/11 (1 ข้าม) · build ตัวติดตั้งผ่าน · ยังไม่ได้ติดตั้ง/ทดสอบบนเครื่องจริง |
 | วันที่ | 2026-12-05 |
 | แตะส่วนไหน | `installer/` (ใหม่: สคริปต์ Inno Setup, สคริปต์ build) · `tools/bridge/` (แพ็กเป็น .exe ด้วย PyInstaller, เมนู "Flash firmware…", ตัวเลือกเปิดตอนเข้า Windows) · `tools/bridge/flash.py` (ใหม่ เรียก esptool) · `dist/` (ไฟล์ firmware ที่แนบไปกับตัวติดตั้ง) · `README.md` |
 | เกี่ยวกับ | [[R-CM-003]] bridge + tray · [[R-CM-001]] firmware ที่จะ flash |

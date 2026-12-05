@@ -1,8 +1,14 @@
 import argparse
+import ctypes
+import os
+import sys
 import time
+from pathlib import Path
 
-from . import config
+from . import autostart, config
 from .core import Bridge, overall_color
+
+_MUTEX = None
 
 
 def _parser():
@@ -11,6 +17,11 @@ def _parser():
     parser.add_argument("--sys")
     parser.add_argument("--ai")
     parser.add_argument("--no-tray", action="store_true", help="run in console mode")
+    parser.add_argument("--flash", action="store_true")
+    parser.add_argument("--port")
+    parser.add_argument("--firmware")
+    parser.add_argument("--set-autostart", choices=("on", "off"))
+    parser.add_argument("--esptool-worker", action="store_true", help=argparse.SUPPRESS)
     return parser
 
 
@@ -28,9 +39,100 @@ def _validate(parser, cfg):
         parser.error("board, sys and ai ports must all be different")
 
 
+def _tray_running():
+    if os.name != "nt":
+        return False
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenMutexW.argtypes = (ctypes.c_uint32, ctypes.c_int, ctypes.c_wchar_p)
+    kernel.OpenMutexW.restype = ctypes.c_void_p
+    kernel.CloseHandle.argtypes = (ctypes.c_void_p,)
+    handle = kernel.OpenMutexW(0x00100000, False, "CenterMonitorBridgeMutex")
+    if not handle:
+        return False
+    kernel.CloseHandle(handle)
+    return True
+
+
+def _acquire_mutex():
+    global _MUTEX
+    if os.name != "nt":
+        return True
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p)
+    kernel.CreateMutexW.restype = ctypes.c_void_p
+    _MUTEX = kernel.CreateMutexW(None, False, "CenterMonitorBridgeMutex")
+    return bool(_MUTEX and ctypes.get_last_error() != 183)
+
+
+def _release_mutex():
+    global _MUTEX
+    if _MUTEX:
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CloseHandle.argtypes = (ctypes.c_void_p,)
+        kernel.CloseHandle(_MUTEX)
+        _MUTEX = None
+
+
+def _firmware_dir():
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).parent / "firmware"
+    return Path(__file__).resolve().parents[2] / "dist" / "firmware"
+
+
+def _worker_output():
+    # Windowed PyInstaller sets sys.stdout/stderr to None. The worker still has
+    # the pipe handles inherited from Popen and must expose them to esptool.
+    if os.name != "nt" or sys.stdout is not None:
+        return
+    import msvcrt
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetStdHandle.argtypes = (ctypes.c_uint32,)
+    kernel.GetStdHandle.restype = ctypes.c_void_p
+    handle = kernel.GetStdHandle(-11 & 0xFFFFFFFF)
+    if handle and handle != ctypes.c_void_p(-1).value:
+        fd = msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_BINARY)
+        sys.stdout = os.fdopen(fd, "w", encoding="utf-8", errors="replace", buffering=1)
+        sys.stderr = sys.stdout
+
+
+def _flash_mode(args):
+    from .flash_ui import FlashWindow
+    if _tray_running():
+        import tkinter as tk
+        from tkinter import messagebox
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showwarning("CenterMonitor Bridge",
+                               "Another bridge is running. Use its tray menu or close it first.")
+        root.destroy()
+        return 1
+    window = FlashWindow(None, config.load(), _firmware_dir())
+    window.show(args.port, args.firmware)
+    while window._thread and window._thread.is_alive():
+        time.sleep(0.1)
+    return 0 if window.result is True else 1
+
+
 def main(argv=None):
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    if raw_args and raw_args[0] == "--esptool-worker":
+        _worker_output()
+        # Forward esptool flags unchanged; the bridge parser does not own them.
+        from esptool import main as esptool_main
+        try:
+            esptool_main(raw_args[1:])
+            return 0
+        except SystemExit as exc:
+            return exc.code
+        except BaseException as exc:
+            print(str(exc), file=sys.stderr, flush=True)
+            return 1
     parser = _parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw_args)
+    if args.set_autostart is not None:
+        return 0 if autostart.set_enabled(args.set_autostart == "on", sys.executable) else 1
+    if args.flash:
+        return _flash_mode(args)
     file_cfg = config.load()
     cfg = dict(file_cfg)  # CLI overrides apply to this run only; never saved implicitly
     for key in ("board", "sys", "ai"):
@@ -39,6 +141,9 @@ def main(argv=None):
             cfg[key] = value
     if cfg != file_cfg:
         _validate(parser, cfg)
+    if not args.no_tray and not _acquire_mutex():
+        _release_mutex()
+        return 1
     bridge = Bridge(cfg)
     bridge.start()
     if args.no_tray:
@@ -49,22 +154,26 @@ def main(argv=None):
         except KeyboardInterrupt:
             bridge.stop()
         return
-
+    from .flash_ui import FlashWindow
     from .settings_ui import SettingsWindow
     from .tray import run_tray
+    current = config.load()
 
     def save_settings(values):
         updated = dict(config.load())
         updated.update(values)
         bridge.reconfigure(updated)
         config.save(updated)
+        autostart.set_enabled(updated["autostart"], sys.executable)
 
     settings = SettingsWindow(config.load, save_settings)
+    flash_window = FlashWindow(bridge, current, _firmware_dir())
     try:
-        run_tray(bridge, settings.show, bridge.stop)
+        run_tray(bridge, settings.show, bridge.stop, flash_window.show)
     finally:
         bridge.stop()
+        _release_mutex()
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

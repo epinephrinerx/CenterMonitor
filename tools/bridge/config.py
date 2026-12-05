@@ -12,22 +12,44 @@ def _default_path():
     return Path(base) / "CenterMonitor" / "bridge.json"
 
 
-def load(path=None):
+def _programdata_defaults_path():
+    base = os.environ.get("ProgramData") or os.environ.get("PROGRAMDATA")
+    return Path(base) / "CenterMonitor" / "defaults.json" if base else None
+
+
+def load(path=None, defaults_path=None):
     result = dict(DEFAULTS)
     target = Path(path) if path is not None else _default_path()
     try:
         data = json.loads(target.read_text(encoding="utf-8-sig"))
-        if not isinstance(data, dict):
-            return result
-        for key in ("board", "sys", "ai"):
-            value = data.get(key, result[key])
-            if isinstance(value, str):
-                result[key] = value
-        if isinstance(data.get("autostart"), bool):
-            result["autostart"] = data["autostart"]
-    except (OSError, UnicodeError, json.JSONDecodeError):
+        if isinstance(data, dict):
+            return _merge(result, data)
+        return result
+    except FileNotFoundError:
         pass
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return result
+    fallback = defaults_path
+    if fallback is None and path is None:
+        fallback = _programdata_defaults_path()
+    if fallback is not None:
+        try:
+            data = json.loads(Path(fallback).read_text(encoding="utf-8-sig"))
+            if isinstance(data, dict):
+                return _merge(result, data)
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            pass
     return result
+
+
+def _merge(result, data):
+    merged = dict(result)
+    for key in ("board", "sys", "ai"):
+        if isinstance(data.get(key), str):
+            merged[key] = data[key]
+    if isinstance(data.get("autostart"), bool):
+        merged["autostart"] = data["autostart"]
+    return merged
 
 
 def save(cfg, path=None):

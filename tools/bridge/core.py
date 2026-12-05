@@ -58,6 +58,8 @@ class Bridge:
         self._board_dropped = 0
         self._board_buf = bytearray()
         self._board_discard = False
+        self._board_paused = False
+        self._pause_changed = threading.Event()
         self._sides = {n: self._new_side(n) for n in ("sys", "ai")}
 
     def _new_side(self, name):
@@ -79,6 +81,7 @@ class Bridge:
                 return False
             stop_ev = threading.Event()
             self._stop_ev = stop_ev
+            self._pause_changed.clear()
             self._running = True
             self._thread = threading.Thread(target=self._run, args=(stop_ev,),
                                             name="CenterMonitorBridge", daemon=True)
@@ -98,7 +101,10 @@ class Bridge:
 
     def _close_all(self):
         with self._lock:
+            board = self._board
             self._close_board()
+            if not self._is_open(board):
+                self._pause_changed.set()
             for side in self._sides.values():
                 self._close_side(side)
 
@@ -121,13 +127,34 @@ class Bridge:
         with self._lock:
             return {
                 "running": self._running,
-                "board_connected": bool(self._board and self._is_open(self._board)),
+                "board_connected": bool(not self._board_paused and self._board and self._is_open(self._board)),
                 "board_error": self._board_error,
                 "board_dropped": self._board_dropped,
                 **{name: {k: (v if k not in ("handle", "buffer", "discard") else None)
                           for k, v in side.items() if k not in ("handle", "buffer", "discard")}
                    for name, side in self._sides.items()},
             }
+
+    def pause_board(self, port=None):
+        if port is not None and str(port).casefold() != str(self.config.get("board", "")).casefold():
+            return False
+        with self._lock:
+            if not self._running:
+                return False
+            self._board_paused = True
+            self._pause_changed.clear()
+        if self._pause_changed.wait(timeout=3.0):
+            return True
+        self.resume_board()
+        raise RuntimeError("Timed out closing board port")
+
+    def resume_board(self):
+        with self._lock:
+            if not self._board_paused:
+                return False
+            self._board_paused = False
+            self._pause_changed.clear()
+        return True
 
     @staticmethod
     def _is_open(port):
@@ -182,7 +209,15 @@ class Bridge:
         retry = {"board": 0.0, "sys": 0.0, "ai": 0.0}
         while not stop_ev.is_set():
             now = time.monotonic()
-            if self._board is None and now >= retry["board"]:
+            if self._board_paused:
+                board = self._board
+                self._close_port(board)
+                if not self._is_open(board):
+                    self._board = None
+                    self._board_buf.clear()
+                    self._board_discard = False
+                    self._pause_changed.set()
+            if not self._board_paused and self._board is None and now >= retry["board"]:
                 try:
                     self._board = self._make_port(self.config.get("board", "COM5"), board=True)
                     self._board_buf.clear()
@@ -246,7 +281,7 @@ class Bridge:
                     side["buffer"].clear()
                     side["last_rx"] = time.monotonic()
                     board = self._board
-                    if not self._is_open(board):
+                    if self._board_paused or not self._is_open(board):
                         side["dropped"] += 1
                     else:
                         try:
@@ -265,6 +300,8 @@ class Bridge:
                     side["discard"] = True
 
     def _poll_board(self, retry):
+        if self._board_paused:
+            return
         port = self._board
         if port is None:
             return
