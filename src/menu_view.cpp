@@ -2,7 +2,7 @@
 
 #include <TFT_eSPI.h>
 
-#include "ai/logos.h"
+#include "app_icons.h"
 #include "controls.h"
 
 extern TFT_eSPI tft;
@@ -33,27 +33,18 @@ void drawTitle(const char* title, int x, int y, int maxWidth, uint16_t color) {
   tft.drawString(title, x, y, font);
 }
 
-void drawPenguin(int x, int y) {
-  tft.fillEllipse(x, y, 17, 21, TFT_DARKGREY);
-  tft.fillEllipse(x, y + 4, 11, 15, TFT_WHITE);
-  tft.fillCircle(x - 5, y - 8, 4, TFT_WHITE);
-  tft.fillCircle(x + 5, y - 8, 4, TFT_WHITE);
-  tft.fillCircle(x - 5, y - 8, 1, TFT_BLACK);
-  tft.fillCircle(x + 5, y - 8, 1, TFT_BLACK);
-  tft.fillTriangle(x - 4, y - 4, x + 4, y - 4, x, y + 1, TFT_ORANGE);
-  tft.fillEllipse(x - 8, y + 21, 7, 3, TFT_ORANGE);
-  tft.fillEllipse(x + 8, y + 21, 7, 3, TFT_ORANGE);
-}
-
-void drawClaude(int x, int y) {
-  // Scale the original 20 px alpha logo to the menu's 40 px icon.
-  for (int i = 0; i < 400; ++i) {
-    uint8_t alpha = pgm_read_byte(&LOGO_CLAUDE_20_A[i]);
-    if (!alpha) continue;
-    uint16_t color = pgm_read_word(&LOGO_CLAUDE_20_C[i]);
-    if (alpha != 255) color = tft.alphaBlend(alpha, color, TFT_BLACK);
-    tft.fillRect(x + (i % 20) * 2, y + (i / 20) * 2, 2, 2, color);
+void drawIcon(int x, int y, const uint16_t* icon, bool dim) {
+  uint16_t row[APP_ICON_W];
+  const bool swap = tft.getSwapBytes();
+  tft.setSwapBytes(true);
+  for (int r = 0; r < APP_ICON_H; ++r) {
+    for (int c = 0; c < APP_ICON_W; ++c) {
+      uint16_t px = pgm_read_word(&icon[r * APP_ICON_W + c]);
+      row[c] = dim ? (px >> 1) & 0x7BEF : px;  // 50% blend with the black tile background
+    }
+    tft.pushImage(x, y + r, APP_ICON_W, 1, row);
   }
+  tft.setSwapBytes(swap);
 }
 
 void drawRotate() {
@@ -66,10 +57,11 @@ void drawRotate() {
   tft.fillTriangle(cx + 1, cy - 7, cx + 7, cy - 7, cx + 5, cy - 1, TFT_WHITE);
 }
 
-void drawSourceTile(int x, const char* title, Src state) {
+void drawSourceTile(int x, const char* title, const uint16_t* icon, Src state) {
   const uint16_t frame = state == Src::Live ? TFT_CYAN : TFT_DARKGREY;
   const uint16_t ink = state == Src::Live ? TFT_WHITE : TFT_DARKGREY;
   tft.drawRoundRect(x, 118, 148, 115, 8, frame);
+  drawIcon(x + 3, 132, icon, state != Src::Live);
   drawTitle(title, x + 52, 156, 88, ink);
   drawDot(x + 20, 208, state);
   tft.setTextDatum(ML_DATUM);
@@ -103,8 +95,6 @@ void menuDraw(Src sys, Src ai, const char* clockText) {
   tft.drawString("AI", 176, 91, 2);
   drawDot(203, 91, ai);
 
-  drawSourceTile(8, "System", sys);
-  drawPenguin(32, 156);
-  drawSourceTile(164, "AI", ai);
-  drawClaude(174, 136);
+  drawSourceTile(8, "System", ICON_SYS, sys);
+  drawSourceTile(164, "AI", ICON_AI, ai);
 }

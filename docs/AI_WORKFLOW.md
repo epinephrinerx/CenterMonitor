@@ -30,9 +30,9 @@
 - Writing Owner 2 : `Codex`
 - Writing Owner 2 Model : `GPT-6-Luna`
 - Writing Owner 2 Effort : `Medium`
-- Writing Owner 3 : `N/A`
-- Writing Owner 3 Model : `N/A`
-- Writing Owner 3 Effort : `N/A`
+- Writing Owner 3 : `Claude Code subagent` (ชั่วคราว 2026-12-05 ระหว่าง Codex ชนโควตา — ผู้ใช้สั่ง)
+- Writing Owner 3 Model : `Sonnet 5.5`
+- Writing Owner 3 Effort : `Medium`
 - Test Author : `Claude Code` (subagent) ผู้เขียนเทสต์ — หน้าที่และข้อห้ามอยู่ที่ §5.6
 - Test Author Model : `Claude Sonnet 5.5`
 - Test Author Effort : `Medium`
@@ -76,6 +76,7 @@
   แค่ส่งต่อรายงานของบทบาทเหล่านั้นครบทุกข้อ ไม่ได้ให้คะแนนงานนั้น (§5.10)
 
 **บันทึกการสลับ (2026-12-05 14:35):** WO1 (agy Gemini 4 Hydrogen) รันแบบ headless ไม่ได้ — ถูกปฏิเสธ permission ของคำสั่งก่อนแก้ไฟล์ใด ๆ สองครั้ง (รวมรอบที่ใส่ allow-list แล้ว) → งานเฟส 1 สลับไป WO2 (Codex GPT-6-Luna) session ที่สอง ตามกติกาสลับ Writing Owner · Inspector (agy) ยังใช้ได้เพราะอ่านไฟล์อย่างเดียว
+บันทึกการสลับ (2026-12-05 15:30): Codex ชนโควตาถึง 17:59 → ผู้ใช้สั่งตั้ง WO3 = Claude Code subagent Sonnet 5.5 · Medium ชั่วคราว และให้งาน Test Author ช่วงนี้ไปที่ Test Author สำรอง (agy Gemini 4 Carbon) เพื่อไม่ให้ WO3 กับ Test Author ใช้โมเดลเดียวกัน · Reviewer2 ของเฟส 2B รอ Codex กลับมา
 
 ### ขอบเขตการทำงานของ agent
 

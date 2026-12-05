@@ -58,6 +58,12 @@
 - [ ] ปุ่ม ⟳ และกดค้าง 2 วินาทีหมุนได้ทุกหน้า ปุ่มทุกปุ่มกดโดนทั้งสองทิศ · ถอดเสียบแล้วทิศเดิม
 - [ ] แอป AIMonitor (Find automatically) เจอบอร์ดเมื่อ SystemMonitor ปิดอยู่ และ SystemMonitor ใช้ได้ตามเดิมเมื่อ AIMonitor ปิดอยู่
 
+
+**ปรับระหว่างทาง (2026-12-05):**
+> ดึง icon ของแอปทั้งสองตัวมาใช้ครับ ไม่เอารูปเพนกวิ้นกับ claude มาเป็น icon
+
+ปุ่ม SystemMonitor / AIMonitor ในเมนูใช้ icon ของแอป PC ทั้งสองตัว (ดู `docs/specs/PHASE1.md` §11)
+
 ## R-CM-002 · หน้า CenterMonitor: pet + การแจ้งเตือน, CPU/GPU/RAM และโควตา AI ในจอเดียว
 
 | | |
