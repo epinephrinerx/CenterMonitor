@@ -1,4 +1,9 @@
 import threading
+import queue
+import locale
+import subprocess
+import os
+import time
 import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
@@ -9,14 +14,16 @@ from . import autostart
 
 
 class SettingsWindow:
-    def __init__(self, initial, on_save):
+    def __init__(self, initial, on_save, bridge=None):
         """initial: dict or a zero-argument callable returning the current config."""
         self._initial = initial
         self.on_save = on_save
+        self.bridge = bridge
         self._lock = threading.Lock()
         self._thread = None
         self._ready = threading.Event()
         self._raise_requested = threading.Event()
+        self._action_lock = threading.Lock()
 
     def _current(self):
         return dict(self._initial() if callable(self._initial) else self._initial)
@@ -62,14 +69,141 @@ class SettingsWindow:
             box.set(initial.get(key, ""))
             fields[key] = box
 
+        wifi_row = 3
+        ttk.Label(root, text="Board destination").grid(row=wifi_row, column=0, padx=10, pady=6, sticky="w")
+        mode = ttk.Combobox(root, width=42, values=("usb", "wifi"), state="readonly")
+        mode.grid(row=wifi_row, column=1, padx=10, pady=6); mode.set(initial.get("board_mode", "usb"))
+        ttk.Label(root, text="WiFi host / TCP port").grid(row=4, column=0, padx=10, pady=6, sticky="w")
+        hostrow = ttk.Frame(root); hostrow.grid(row=4, column=1, sticky="w", padx=10, pady=6)
+        host = ttk.Entry(hostrow, width=30); host.pack(side="left"); host.insert(0, initial.get("board_host", "centermonitor.local"))
+        tcpport = ttk.Entry(hostrow, width=8); tcpport.pack(side="left", padx=5); tcpport.insert(0, str(initial.get("board_tcp_port", 7777)))
+        ttk.Label(root, text="Board WiFi SSID / password").grid(row=5, column=0, padx=10, pady=6, sticky="w")
+        wifirow = ttk.Frame(root); wifirow.grid(row=5, column=1, sticky="w", padx=10, pady=6)
+        ssid = ttk.Combobox(wifirow, width=23); ssid.pack(side="left")
+        password = tk.StringVar(master=root)
+        passbox = ttk.Entry(wifirow, width=17, textvariable=password, show="*"); passbox.pack(side="left", padx=4)
+        feedback = tk.StringVar(master=root, value="")
+        ttk.Label(root, textvariable=feedback).grid(row=6, column=0, columnspan=2, padx=10, sticky="w")
+        events = queue.Queue()
+        pending = {"active": False}
+        closing = threading.Event()
+
+        def wifi_worker(action, selected_ssid="", selected_password=""):
+            message = ""
+            receive = None
+            old = None
+            try:
+                if action == "scan":
+                    try:
+                        scan = subprocess.run(["netsh", "wlan", "show", "networks"], capture_output=True,
+                                              timeout=8, check=False,
+                                              creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+                        output = scan.stdout.decode(locale.getpreferredencoding(), errors="replace")
+                        names = [line.split(":", 1)[1].strip() for line in output.splitlines()
+                                 if line.strip().startswith("SSID ") and ":" in line and line.split(":", 1)[1].strip()]
+                        events.put(("networks", names if scan.returncode == 0 else []))
+                    except Exception:
+                        events.put(("networks", []))
+                    return
+                if self.bridge is None:
+                    message = "Bridge unavailable"
+                    return
+                reply = threading.Event()
+                result = [""]
+                old = self.bridge.on_cmd_reply
+
+                def receive(line):
+                    text = (line.decode("utf-8", "replace") if isinstance(line, bytes) else str(line)).strip()
+                    terminal = text.startswith(("cm err ", "cm wifi_set err "))
+                    if action == "send" and "ssid=" not in text:
+                        terminal = terminal or text.startswith("cm wifi connected ") or text in (
+                            "cm wifi failed no_ssid", "cm wifi failed auth", "cm wifi failed timeout")
+                    elif action == "status":
+                        terminal = terminal or (text.startswith("cm wifi ") and "ssid=" in text)
+                    if terminal and not reply.is_set():
+                        result[0] = text
+                        reply.set()
+                    if callable(old):
+                        try: old(line)
+                        except Exception: pass
+
+                self.bridge.on_cmd_reply = receive
+                cmd = ({"cm": "wifi_status"} if action == "status" else
+                       {"cm": "wifi_set", "ssid": selected_ssid, "pass": selected_password})
+                if not self.bridge.send_cmd(cmd):
+                    message = "Board is disconnected or USB mode is required"
+                    return
+                cmd.clear(); selected_password = ""
+                deadline = time.monotonic() + (30 if action == "send" else 5)
+                while not closing.is_set():
+                    status = self.bridge.status()
+                    if not status["running"] or not status["board_connected"]:
+                        message = "Board disconnected"
+                        break
+                    if self.bridge.config.get("board_mode", "usb") != "usb":
+                        message = "USB only"
+                        break
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        message = "Timed out waiting for board"
+                        break
+                    if reply.wait(min(0.05, left)):
+                        message = result[0]
+                        break
+            except Exception:
+                message = "Board WiFi action failed"
+            finally:
+                if receive is not None and self.bridge.on_cmd_reply is receive:
+                    self.bridge.on_cmd_reply = old
+                self._action_lock.release()
+                events.put(("done", message))
+
+        def wifi_action(action):
+            if pending["active"] or not self._action_lock.acquire(blocking=False):
+                return
+            pending["active"] = True
+            update_wifi_actions()
+            selected_ssid, selected_password = ssid.get(), password.get() if action == "send" else ""
+            if action == "send": password.set("")
+            threading.Thread(target=wifi_worker, args=(action, selected_ssid, selected_password), daemon=True).start()
+
+        def poll_wifi():
+            try:
+                while True:
+                    item = events.get_nowait()
+                    if item[0] == "networks": ssid["values"] = item[1]
+                    elif item[0] == "done":
+                        pending["active"] = False
+                        if item[1]: feedback.set(item[1])
+            except queue.Empty: pass
+            update_wifi_actions()
+            if root.winfo_exists(): root.after(100, poll_wifi)
+
+        wifi_actions = ttk.Frame(root); wifi_actions.grid(row=6, column=1, sticky="e", padx=10)
+        scan_button = ttk.Button(wifi_actions, text="Refresh SSIDs", command=lambda: wifi_action("scan")); scan_button.pack(side="left", padx=2)
+        send_button = ttk.Button(wifi_actions, text="Send to board", command=lambda: wifi_action("send")); send_button.pack(side="left", padx=2)
+        status_button = ttk.Button(wifi_actions, text="Board status", command=lambda: wifi_action("status")); status_button.pack(side="left", padx=2)
+
+        def update_wifi_actions(*_):
+            busy = pending["active"] or self._action_lock.locked()
+            usable = (not busy and mode.get() == "usb" and self.bridge is not None and
+                      self.bridge.config.get("board_mode", "usb") == "usb" and
+                      self.bridge.status()["board_connected"])
+            send_button.configure(state="normal" if usable else "disabled")
+            status_button.configure(state="normal" if usable else "disabled")
+            scan_button.configure(state="disabled" if busy else "normal")
+            if mode.get() == "wifi": feedback.set("USB only")
+
+        mode.bind("<<ComboboxSelected>>", update_wifi_actions)
+
         auto_value = tk.BooleanVar(master=root, value=autostart.is_enabled() if getattr(sys, "frozen", False)
                                    else bool(initial.get("autostart", True)))
         ttk.Checkbutton(root, text="Start with Windows", variable=auto_value).grid(
-            row=3, column=0, columnspan=2, padx=10, sticky="w")
+            row=8, column=0, columnspan=2, padx=10, sticky="w")
 
         error = tk.StringVar(master=root)
         ttk.Label(root, textvariable=error, foreground="red", wraplength=380).grid(
-            row=4, column=0, columnspan=2, padx=10, sticky="w")
+            row=9, column=0, columnspan=2, padx=10, sticky="w")
 
         def refresh():
             ports = [f"{p.device} — {p.description}" for p in list_ports.comports()]
@@ -80,6 +214,12 @@ class SettingsWindow:
         def save():
             values = {k: box.get().split()[0] if box.get().strip() else "" for k, box in fields.items()}
             values["autostart"] = auto_value.get()
+            values.update(board_mode=mode.get(), board_host=host.get().strip())
+            try: values["board_tcp_port"] = int(tcpport.get())
+            except ValueError:
+                error.set("TCP port must be an integer from 1 to 65535."); return
+            if not values["board_host"] or not 1 <= values["board_tcp_port"] <= 65535:
+                error.set("Enter a WiFi host and TCP port from 1 to 65535."); return
             if not values["board"]:
                 error.set("Board port cannot be blank.")
                 return
@@ -94,13 +234,21 @@ class SettingsWindow:
                 return
             root.destroy()
 
-        ttk.Button(root, text="Refresh ports", command=refresh).grid(row=5, column=0, padx=10, pady=10)
+        ttk.Button(root, text="Refresh ports", command=refresh).grid(row=10, column=0, padx=10, pady=10)
         actions = ttk.Frame(root)
-        actions.grid(row=5, column=1, padx=10, pady=10, sticky="e")
+        actions.grid(row=10, column=1, padx=10, pady=10, sticky="e")
         ttk.Button(actions, text="Save", command=save).pack(side="left", padx=4)
-        ttk.Button(actions, text="Cancel", command=root.destroy).pack(side="left", padx=4)
-        root.protocol("WM_DELETE_WINDOW", root.destroy)
+        def close():
+            closing.set()
+            root.destroy()
+
+        ttk.Button(actions, text="Cancel", command=close).pack(side="left", padx=4)
+        root.protocol("WM_DELETE_WINDOW", close)
         refresh()
+        poll_wifi()
         self._ready.set()
         poll_raise()
-        root.mainloop()
+        try:
+            root.mainloop()
+        finally:
+            closing.set()

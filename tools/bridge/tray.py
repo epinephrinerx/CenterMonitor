@@ -42,7 +42,9 @@ def run_tray(bridge, open_settings, quit_callback, open_flash=None):
 
     def board_row(item):
         connected = bridge.status()["board_connected"]
-        return f"Board {bridge.config.get('board', 'COM5')}: {'connected' if connected else 'disconnected'}"
+        target = (bridge.config.get("board_host", "centermonitor.local") if bridge.config.get("board_mode") == "wifi"
+                  else bridge.config.get('board', 'COM5'))
+        return f"Board {target}: {'connected' if connected else 'disconnected'}"
 
     def sys_row(item):
         return _menu_row("System", bridge.status()["sys"])
@@ -80,7 +82,8 @@ def run_tray(bridge, open_settings, quit_callback, open_flash=None):
             if color != last_color[0]:
                 icon.icon = _icon_image(color)
                 last_color[0] = color
-            board = bridge.config.get("board", "COM5")
+            board = (bridge.config.get("board_host", "centermonitor.local") if bridge.config.get("board_mode") == "wifi"
+                     else bridge.config.get("board", "COM5"))
             tip = (f"CenterMonitor bridge — Board: {board} "
                    f"{'ok' if status['board_connected'] else 'down'} · "
                    f"System: {_side_text('sys', status['sys'], now).split(': ', 1)[1]} · "

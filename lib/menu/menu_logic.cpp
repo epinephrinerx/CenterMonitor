@@ -16,6 +16,7 @@ Src aiState(bool hasSnap, uint32_t secsSinceFrame) {
 
 MenuHit menuHit(int x, int y, int screenW) {
   if (headerHit(x, y, screenW) == HIT_ROTATE) return MenuHit::Rotate;
+  if (headerHit(x, y, screenW) == HIT_THEME) return MenuHit::Wifi;
   if (x >= 5 && x <= 314 && y >= 31 && y <= 113) return MenuHit::Center;
   if (y >= 115 && y <= 235) {
     if (x >= 5 && x <= 158) return MenuHit::System;

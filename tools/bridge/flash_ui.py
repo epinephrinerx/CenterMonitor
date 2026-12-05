@@ -52,11 +52,18 @@ class FlashWindow:
 
     def _run(self, port, firmware):
         root = tk.Tk()
+        current = self.bridge.config if self.bridge else self.config
+        if current.get("board_mode") == "wifi":
+            root.withdraw()
+            try:
+                messagebox.showinfo("Flash firmware", "USB only", parent=root)
+            finally:
+                root.destroy()
+            return
         root.title("Flash CenterMonitor firmware")
         root.geometry("560x430")
         state = {"running": False, "close_when_done": False}
         events = queue.Queue()
-        current = self.bridge.config if self.bridge else self.config
         port_value = tk.StringVar(master=root, value=port or current.get("board", "COM5"))
         firmware_value = tk.StringVar(master=root, value=str(firmware or self.firmware_dir))
         result = tk.StringVar(master=root, value="Ready")

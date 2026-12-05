@@ -215,6 +215,66 @@ static void test_quoted_p_without_colon_is_feed(void) {
     EXPECT(Feed, "{\"p\"");
 }
 
+// ---- Phase 4 (PHASE4.md §2, §11.12): Kind::Cmd ----
+static void test_cmd_object_with_cm_no_k_v(void) {
+    EXPECT(Cmd, "{\"cm\":\"wifi_status\"}");
+    EXPECT(Cmd, "{\"cm\":\"wifi_set\",\"ssid\":\"a\",\"pass\":\"12345678\"}");
+    EXPECT(Cmd, "{\"cm\":\"wifi_forget\"}\r");
+    EXPECT(Cmd, "  {\"cm\":\"wifi_status\"}  \r");
+    EXPECT(Cmd, "{\"ssid\":\"a\",\"cm\":\"wifi_set\"}");        // order irrelevant
+    EXPECT(Cmd, "{\"cm\":5}");                                     // non-string still Cmd (-> cm err unknown)
+    EXPECT(Cmd, "{\"cm\":null}");                                  // key present is what counts
+}
+static void test_cmd_value_named_cm_and_nested_before_cm(void) {
+    EXPECT(Feed, "{\"x\":\"cm\"}");                                // "cm" as a value, not a key
+    EXPECT(Feed, "{\"x\":\"cm\",\"y\":\"cm\"}");
+    EXPECT(Cmd,  "{\"a\":{\"b\":1},\"cm\":\"wifi_status\"}");      // nested object before top-level cm
+    EXPECT(Cmd,  "{\"a\":[1,{\"cm\":1}],\"cm\":\"wifi_status\"}");
+}
+static void test_cmd_with_k_or_v_follows_old_rules(void) {
+    EXPECT(Feed, "{\"cm\":\"wifi_status\",\"k\":\"live\"}");
+    EXPECT(Feed, "{\"k\":\"live\",\"cm\":\"x\"}");
+    EXPECT(Ai,   "{\"cm\":\"wifi_status\",\"v\":1}");
+    EXPECT(Ai,   "{\"v\":1,\"cm\":\"x\"}");
+    EXPECT(Feed, "{\"cm\":\"x\",\"k\":1,\"v\":1}");            // k wins over v
+}
+static void test_cmd_only_top_level_cm_counts(void) {
+    EXPECT(Feed, "{\"x\":{\"cm\":\"wifi_status\"}}");
+    EXPECT(Feed, "{\"a\":[{\"cm\":1}]}");
+    EXPECT(Feed, "{\"a\":\"\\\"cm\\\":1\"}");                    // text that merely looks like a key
+    EXPECT(Feed, "{\"cmd\":\"x\"}");
+    EXPECT(Feed, "{\"CM\":\"x\"}");
+    EXPECT(Ai,   "{\"x\":{\"cm\":1},\"v\":1}");
+}
+static void test_cmd_must_be_valid_object(void) {
+    EXPECT(Feed, "[{\"cm\":\"x\"}]");
+    EXPECT(Feed, "\"cm\":\"x\"");
+    EXPECT(Feed, "{\"cm\":\"wifi_status\"");                     // truncated, no "p":
+    EXPECT(Feed, "{\"cm\":");
+    EXPECT(Ai,   "{\"cm\":\"x\",\"p\":");                         // truncated with "p": keeps old Ai row
+}
+static void test_cmd_after_ping_and_ping_unchanged(void) {
+    EXPECT(Ping, "ping");
+    EXPECT(Ping, "  ping\r");
+    EXPECT(Feed, "cm");
+    EXPECT(Feed, "cm wifi_status");
+    EXPECT(Empty, " ");
+}
+static void test_cmd_long_line_still_cmd(void) {
+    // too_long (>= 4096) is the dispatcher's decision, classify still says Cmd
+    std::string s = "{\"cm\":\"wifi_set\",\"ssid\":\"";
+    s.append(5000, 'a');
+    s += "\"}";
+    TEST_ASSERT_TRUE(route::classify(s.data(), s.size()) == route::Kind::Cmd);
+}
+static void test_cmd_classify_does_not_modify_buffer(void) {
+    char b[] = "{\"cm\":\"wifi_set\",\"ssid\":\"a\",\"pass\":\"12345678\"}\r";
+    char c[sizeof b];
+    memcpy(c, b, sizeof b);
+    (void)route::classify(b, strlen(b));
+    TEST_ASSERT_EQUAL_MEMORY(c, b, sizeof b);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_empty);
@@ -238,5 +298,13 @@ int main(int, char**) {
     RUN_TEST(test_v_zero_and_null_are_ai);
     RUN_TEST(test_len_honoured_for_invalid_slice_and_only_space_cr_trimmed);
     RUN_TEST(test_quoted_p_without_colon_is_feed);
+    RUN_TEST(test_cmd_object_with_cm_no_k_v);
+    RUN_TEST(test_cmd_value_named_cm_and_nested_before_cm);
+    RUN_TEST(test_cmd_with_k_or_v_follows_old_rules);
+    RUN_TEST(test_cmd_only_top_level_cm_counts);
+    RUN_TEST(test_cmd_must_be_valid_object);
+    RUN_TEST(test_cmd_after_ping_and_ping_unchanged);
+    RUN_TEST(test_cmd_long_line_still_cmd);
+    RUN_TEST(test_cmd_classify_does_not_modify_buffer);
     return UNITY_END();
 }

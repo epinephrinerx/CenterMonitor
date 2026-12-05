@@ -2,7 +2,8 @@ import json
 import os
 from pathlib import Path
 
-DEFAULTS = {"board": "COM5", "sys": "COM21", "ai": "COM23", "autostart": True}
+DEFAULTS = {"board": "COM5", "sys": "COM21", "ai": "COM23", "autostart": True,
+            "board_mode": "usb", "board_host": "centermonitor.local", "board_tcp_port": 7777}
 
 
 def _default_path():
@@ -49,6 +50,13 @@ def _merge(result, data):
             merged[key] = data[key]
     if isinstance(data.get("autostart"), bool):
         merged["autostart"] = data["autostart"]
+    if data.get("board_mode") in ("usb", "wifi"):
+        merged["board_mode"] = data["board_mode"]
+    if isinstance(data.get("board_host"), str):
+        merged["board_host"] = data["board_host"]
+    port = data.get("board_tcp_port")
+    if isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535:
+        merged["board_tcp_port"] = port
     return merged
 
 
@@ -56,6 +64,10 @@ def save(cfg, path=None):
     target = Path(path) if path is not None else _default_path()
     data = {key: (cfg.get(key, default) if isinstance(cfg, dict) else getattr(cfg, key, default))
             for key, default in DEFAULTS.items()}
+    data["board_mode"] = data["board_mode"] if data["board_mode"] in ("usb", "wifi") else "usb"
+    data["board_host"] = data["board_host"] if isinstance(data["board_host"], str) else "centermonitor.local"
+    if not isinstance(data["board_tcp_port"], int) or isinstance(data["board_tcp_port"], bool) or not 1 <= data["board_tcp_port"] <= 65535:
+        data["board_tcp_port"] = 7777
     target.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
     tmp = target.with_name(target.name + ".tmp")

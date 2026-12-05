@@ -166,7 +166,7 @@ def main(argv=None):
         config.save(updated)
         autostart.set_enabled(updated["autostart"], sys.executable)
 
-    settings = SettingsWindow(config.load, save_settings)
+    settings = SettingsWindow(config.load, save_settings, bridge)
     flash_window = FlashWindow(bridge, current, _firmware_dir())
     try:
         run_tray(bridge, settings.show, bridge.stop, flash_window.show)

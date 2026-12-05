@@ -14,11 +14,12 @@ int hexDigit(char c) {
 }
 
 // Skip a quoted token without retaining its contents. Return a one-character
-// key, including escaped ASCII keys such as "\u006b", or zero for other names.
-char skipString(const char* line, size_t end, size_t& pos) {
+// key, including escaped ASCII keys such as "\u006b", 256 for "cm", or zero.
+int skipString(const char* line, size_t end, size_t& pos) {
   const char quote = line[pos++];
   size_t count = 0;
   unsigned first = 0;
+  unsigned second = 0;
   while (pos < end) {
     unsigned value = static_cast<unsigned char>(line[pos++]);
     if (value == static_cast<unsigned char>(quote)) break;
@@ -35,12 +36,14 @@ char skipString(const char* line, size_t end, size_t& pos) {
       }
     }
     if (count == 0) first = value;
+    else if (count == 1) second = value;
     ++count;
   }
-  return count == 1 && first < 128 ? static_cast<char>(first) : 0;
+  if (count == 1 && first < 128) return static_cast<char>(first);
+  return count == 2 && first == 'c' && second == 'm' ? 256 : 0;
 }
 
-void scanKeys(const char* line, size_t begin, size_t end, bool& hasK, bool& hasV) {
+void scanKeys(const char* line, size_t begin, size_t end, bool& hasK, bool& hasV, bool& hasCm) {
   size_t depth = 0;
   bool needKey = false;
   for (size_t pos = begin; pos < end;) {
@@ -56,10 +59,11 @@ void scanKeys(const char* line, size_t begin, size_t end, bool& hasK, bool& hasV
       if (depth == 1) needKey = true;
       ++pos;
     } else if (c == '"' || c == '\'') {
-      char key = skipString(line, end, pos);
+      int key = skipString(line, end, pos);
       if (depth == 1 && needKey) {
         hasK = hasK || key == 'k';
         hasV = hasV || key == 'v';
+        hasCm = hasCm || key == 256;
         needKey = false;
       }
     } else if (c == ' ' || c == '\r' || c == '\n' || c == '\t' || c == ':') {
@@ -75,6 +79,7 @@ void scanKeys(const char* line, size_t begin, size_t end, bool& hasK, bool& hasV
         hasK = hasK || line[start] == 'k';
         hasV = hasV || line[start] == 'v';
       }
+      if (pos - start == 2 && !std::memcmp(line + start, "cm", 2)) hasCm = true;
       needKey = false;
     } else {
       ++pos;
@@ -108,10 +113,11 @@ Kind classify(const char* line, size_t len) {
     return Kind::Feed;
   }
 
-  bool hasK = false, hasV = false;
-  scanKeys(line, a, b, hasK, hasV);
+  bool hasK = false, hasV = false, hasCm = false;
+  scanKeys(line, a, b, hasK, hasV, hasCm);
   if (hasK) return Kind::Feed;
   if (hasV) return Kind::Ai;
+  if (hasCm) return Kind::Cmd;
   return Kind::Feed;
 }
 

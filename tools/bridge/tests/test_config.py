@@ -61,7 +61,8 @@ def test_saved_file_format(tmp_path):
     p = tmp_path / "bridge.json"
     config.save(config.load(p), p)
     data = json.loads(p.read_text(encoding="utf-8"))
-    assert data == {"board": "COM5", "sys": "COM21", "ai": "COM23", "autostart": True}
+    assert data == {"board": "COM5", "sys": "COM21", "ai": "COM23", "autostart": True,
+                    "board_mode": "usb", "board_host": "centermonitor.local", "board_tcp_port": 7777}
 
 
 def test_save_creates_missing_folder(tmp_path):
@@ -174,7 +175,7 @@ def test_save_is_atomic_safe_valid_json_and_no_leftover_tmp(tmp_path):
     cfg = {"board": "COM6", "sys": "", "ai": "COM23", "autostart": False}
     config.save(cfg, p)
     parsed = json.loads(p.read_text(encoding="utf-8"))
-    assert parsed == cfg
+    assert parsed == {**cfg, "board_mode": "usb", "board_host": "centermonitor.local", "board_tcp_port": 7777}
     assert list(folder.iterdir()) == [p]
 
 

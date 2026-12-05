@@ -1,5 +1,8 @@
 import threading
 import time
+import json
+import socket
+import select
 
 try:
     import serial
@@ -13,6 +16,152 @@ READ_TIMEOUT = 0.03
 WRITE_TIMEOUT = 0.3
 BOARD_WRITE_TIMEOUT = 2.0
 ACTIVE_WINDOW = 120
+CONNECT_TIMEOUT = 3.0
+
+
+class _AddressLookup:
+    """A blocked OS resolver can be abandoned without blocking the bridge worker."""
+    def __init__(self, host, port):
+        self.target = (host, port)
+        self.ready = threading.Event()
+        self.addresses = []
+        self.error = None
+        threading.Thread(target=self._run, name="BoardDNS", daemon=True).start()
+
+    def _run(self):
+        try:
+            self.addresses = socket.getaddrinfo(*self.target, type=socket.SOCK_STREAM)
+        except Exception as exc:
+            self.error = exc
+        finally:
+            self.ready.set()
+
+
+class _TcpBoard:
+    def __init__(self, host, port, stop_ev=None, reconfigure_ev=None, lookup=None):
+        self.host, self.port = host, port
+        self.sock = None
+        self.is_open = False
+        self._stop_ev = stop_ev or threading.Event()
+        self._reconfigure_ev = reconfigure_ev or threading.Event()
+        self._cancel = threading.Event()
+        self._state_lock = threading.Lock()
+        self._io_lock = threading.Lock()
+        self._candidate = None
+        self._lookup = lookup
+
+    def _cancelled(self):
+        return self._cancel.is_set() or self._stop_ev.is_set() or self._reconfigure_ev.is_set()
+
+    def open(self):
+        deadline = time.monotonic() + CONNECT_TIMEOUT
+        lookup = self._lookup or _AddressLookup(self.host, self.port)
+        while not lookup.ready.is_set():
+            self._check_connect(deadline)
+            lookup.ready.wait(min(0.02, max(0, deadline - time.monotonic())))
+        self._check_connect(deadline)
+        if lookup.error is not None:
+            raise lookup.error
+
+        done = threading.Event()
+        errors = []
+
+        def connect():
+            try:
+                for family, kind, proto, _, address in lookup.addresses:
+                    if self._cancelled() or time.monotonic() >= deadline:
+                        return
+                    candidate = socket.socket(family, kind, proto)
+                    with self._state_lock:
+                        if self._cancelled():
+                            candidate.close()
+                            return
+                        self._candidate = candidate
+                    try:
+                        candidate.settimeout(max(0.001, deadline - time.monotonic()))
+                        candidate.connect(address)
+                        candidate.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+                        for option, value in (("TCP_KEEPIDLE", 5), ("TCP_KEEPINTVL", 2), ("TCP_KEEPCNT", 3)):
+                            if hasattr(socket, option):
+                                candidate.setsockopt(socket.IPPROTO_TCP, getattr(socket, option), value)
+                        if not hasattr(socket, "TCP_KEEPIDLE") and hasattr(socket, "SIO_KEEPALIVE_VALS"):
+                            candidate.ioctl(socket.SIO_KEEPALIVE_VALS, (1, 5000, 2000))
+                        with self._state_lock:
+                            if self._cancelled() or time.monotonic() >= deadline:
+                                candidate.close()
+                            else:
+                                self.sock, self.is_open = candidate, True
+                            self._candidate = None
+                        return
+                    except Exception as exc:
+                        errors.append(exc)
+                        candidate.close()
+                        with self._state_lock:
+                            if self._candidate is candidate:
+                                self._candidate = None
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                done.set()
+
+        threading.Thread(target=connect, name="BoardConnect", daemon=True).start()
+        try:
+            while not done.is_set():
+                self._check_connect(deadline)
+                done.wait(min(0.02, max(0, deadline - time.monotonic())))
+            self._check_connect(deadline)
+            if not self.is_open:
+                raise errors[-1] if errors else OSError("board connect failed")
+        except BaseException:
+            self.close()
+            raise
+
+    def _check_connect(self, deadline):
+        if self._cancelled():
+            raise OSError("board connect cancelled")
+        if time.monotonic() >= deadline:
+            raise TimeoutError("board connect timed out")
+
+    @property
+    def in_waiting(self):
+        if not self.is_open:
+            return 0
+        readable, _, _ = select.select([self.sock], [], [], 0)
+        return 4096 if readable else 0
+
+    def read(self, count):
+        with self._io_lock:
+            port = self.sock
+            if port is None:
+                raise OSError("board disconnected")
+            try:
+                port.settimeout(READ_TIMEOUT)
+                data = port.recv(count)
+            except socket.timeout:
+                return b""
+        if not data:
+            raise OSError("board disconnected")
+        return data
+
+    def write(self, data):
+        with self._io_lock:
+            port = self.sock
+            if port is None:
+                raise OSError("board disconnected")
+            port.settimeout(BOARD_WRITE_TIMEOUT)
+            port.sendall(data)
+        return len(data)
+
+    def close(self):
+        self._cancel.set()
+        with self._state_lock:
+            ports = (self.sock, self._candidate)
+            self.sock, self._candidate, self.is_open = None, None, False
+        for port in ports:
+            if port is not None:
+                try: port.shutdown(socket.SHUT_RDWR)
+                except (AttributeError, OSError): pass
+                port.close()
 
 
 def _missing_serial():
@@ -51,6 +200,8 @@ class Bridge:
         self._lock = threading.RLock()
         self._board_write_lock = threading.Lock()
         self._stop_ev = threading.Event()
+        self._reconfigure_ev = threading.Event()
+        self._address_lookup = None
         self._thread = None
         self._running = False
         self._board = None
@@ -61,6 +212,7 @@ class Bridge:
         self._board_paused = False
         self._pause_changed = threading.Event()
         self._sides = {n: self._new_side(n) for n in ("sys", "ai")}
+        self.on_cmd_reply = None
 
     def _new_side(self, name):
         return dict(port=self.config.get(name, "") or "", open=False, error=None,
@@ -69,6 +221,9 @@ class Bridge:
 
     def start(self):
         """Start the worker. Returns False if the previous worker is still alive (refused)."""
+        with self._lock:
+            if self._running:
+                return True
         old = self._thread
         if old is not None and old.is_alive() and old is not threading.current_thread():
             old.join(timeout=1.0)
@@ -93,6 +248,9 @@ class Bridge:
             self._running = False
             self._stop_ev.set()
             thread = self._thread
+            board = self._board
+        if isinstance(board, _TcpBoard):
+            board.close()  # Interrupt a TCP read/write immediately; connect watches stop_ev.
         if thread and thread is not threading.current_thread():
             thread.join(timeout=0.8)
         if thread is None or not thread.is_alive():
@@ -109,19 +267,16 @@ class Bridge:
                 self._close_side(side)
 
     def reconfigure(self, config):
-        was_running = self.status()["running"]
-        self.stop()
-        thread = self._thread
-        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
-            raise RuntimeError("bridge worker is still stopping; try again")
-        self.config = dict(config)
         with self._lock:
+            self.config = dict(config)
+            if self._running:
+                # Keep the worker running. The event also cancels an active TCP open.
+                self._reconfigure_ev.set()
+                return
             self._sides = {n: self._new_side(n) for n in ("sys", "ai")}
             self._board_error = None
             self._board_dropped = 0
             self._board_buf.clear()
-        if was_running and not self.start():
-            raise RuntimeError("bridge could not be restarted")
 
     def status(self):
         with self._lock:
@@ -164,6 +319,18 @@ class Bridge:
             return False
 
     def _make_port(self, name, board=False):
+        if board and self.config.get("board_mode", "usb") == "wifi":
+            target = (self.config.get("board_host", "centermonitor.local"),
+                      self.config.get("board_tcp_port", 7777))
+            # Reuse an unresolved lookup on retries instead of accumulating DNS threads.
+            if (self._address_lookup is None or self._address_lookup.target != target or
+                    self._address_lookup.ready.is_set()):
+                self._address_lookup = _AddressLookup(*target)
+            port = _TcpBoard(self.config.get("board_host", "centermonitor.local"),
+                             self.config.get("board_tcp_port", 7777), self._stop_ev,
+                             self._reconfigure_ev, self._address_lookup)
+            port.open()
+            return port
         port = self.port_factory()
         port.port = name
         port.baudrate = 115200
@@ -174,6 +341,22 @@ class Bridge:
             port.rts = False
         port.open()
         return port
+
+    def send_cmd(self, obj):
+        if self.config.get("board_mode", "usb") != "usb" or not self.status()["running"]:
+            return False
+        line = (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
+        with self._board_write_lock:
+            board = self._board
+            if self._board_paused or not self._is_open(board):
+                return False
+            try:
+                board.write(line)
+                return True
+            except Exception as exc:
+                # Do not include command payloads in diagnostics.
+                self._board_error = type(exc).__name__
+                return False
 
     @staticmethod
     def _close_port(port):
@@ -208,6 +391,14 @@ class Bridge:
     def _loop(self, stop_ev):
         retry = {"board": 0.0, "sys": 0.0, "ai": 0.0}
         while not stop_ev.is_set():
+            if self._reconfigure_ev.is_set():
+                with self._lock:
+                    self._close_all()
+                    self._sides = {n: self._new_side(n) for n in ("sys", "ai")}
+                    self._board_error = None
+                    self._board_dropped = 0
+                    self._reconfigure_ev.clear()
+                retry = {"board": 0.0, "sys": 0.0, "ai": 0.0}
             now = time.monotonic()
             if self._board_paused:
                 board = self._board
@@ -226,6 +417,8 @@ class Bridge:
                 except Exception as exc:
                     self._board_error = str(exc)
                     retry["board"] = now + self.reconnect_interval
+            if stop_ev.is_set() or self._reconfigure_ev.is_set():
+                continue
             for name, side in self._sides.items():
                 if not side["port"]:
                     continue
@@ -319,6 +512,13 @@ class Bridge:
                 else:
                     line = bytes(self._board_buf) + b"\n"
                     name = route_reply(line)
+                    if name == "bridge":
+                        callback = self.on_cmd_reply
+                        if callable(callback):
+                            try: callback(line)
+                            except Exception: pass
+                        self._board_buf.clear()
+                        continue
                     side = self._sides[name]
                     host = side["handle"]
                     if host is not None and self._is_open(host):

@@ -200,7 +200,7 @@
 
 | | |
 |---|---|
-| สถานะ | ✅ ตกลงแล้ว — ผู้ใช้รับรอง 2026-12-05 (เฟส 4) |
+| สถานะ | 🧪 รอตรวจรับ — build ผ่าน (RAM 36.1% · Flash 76.4%) · native 293 · pytest 306 · mutant 10/10 · ยังไม่ได้ทดสอบบนบอร์ด/WiFi จริง |
 | วันที่ | 2026-12-05 |
 | แตะส่วนไหน | firmware: `src/main.cpp` (ช่องทาง TCP), `src/wifi_*` (ใหม่: เชื่อมต่อ, TCP server, captive portal, หน้า WiFi), `lib/route` (คำสั่งตั้งค่า), `src/menu_view.*` (ทางเข้าหน้า WiFi) · bridge: `tools/bridge/` (ปลายทางบอร์ดแบบ TCP, ส่วน WiFi ในหน้าต่าง Settings) · `test/`, `tools/bridge/tests/` |
 | เกี่ยวกับ | [[R-CM-001]] การรับข้อมูล · [[R-CM-003]] bridge + หน้าต่าง Settings · [[R-CM-004]] ตัวติดตั้ง |

@@ -57,6 +57,15 @@ void drawRotate() {
   tft.fillTriangle(cx + 1, cy - 7, cx + 7, cy - 7, cx + 5, cy - 1, TFT_WHITE);
 }
 
+void drawWifi() {
+  const int x = themeBtnX(tft.width());
+  const int cx = x + BTN_W / 2, cy = HEADER_H / 2;
+  tft.drawRoundRect(x, BTN_Y, BTN_W, BTN_H, 4, TFT_DARKGREY);
+  tft.drawArc(cx, cy + 3, 9, 9, 130, 230, TFT_WHITE, TFT_BLACK, true);
+  tft.drawArc(cx, cy + 3, 6, 6, 130, 230, TFT_WHITE, TFT_BLACK, true);
+  tft.fillCircle(cx, cy + 3, 1, TFT_WHITE);
+}
+
 void drawSourceTile(int x, const char* title, const uint16_t* icon, Src state) {
   const uint16_t frame = state == Src::Live ? TFT_CYAN : TFT_DARKGREY;
   const uint16_t ink = state == Src::Live ? TFT_WHITE : TFT_DARKGREY;
@@ -83,6 +92,7 @@ void menuDraw(Src sys, Src ai, const char* clockText) {
   tft.setTextDatum(MR_DATUM);
   tft.drawString(clockText, tft.width() - 6, HEADER_H / 2, 2);
   drawRotate();
+  drawWifi();
 
   tft.drawRoundRect(8, 34, 304, 77, 8, TFT_CYAN);
   for (int row = 0; row < 2; ++row) {

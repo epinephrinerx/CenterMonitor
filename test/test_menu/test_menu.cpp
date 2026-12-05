@@ -163,11 +163,12 @@ static void test_hit_rotate_screenW_320(void) {
 }
 
 static void test_hit_rotate_only_rotate_counts(void) {
-    // AI's PAUSE (166-206) and THEME (207-240) header buttons must NOT be reported by the menu
+    // AI's PAUSE (166-206) header button must NOT be reported by the menu.
+    // Phase 4 (PHASE4 §5): THEME's region (207-240) is now MenuHit::Wifi, see test_hit_wifi_*.
     TEST_ASSERT_TRUE(menuHit(166, 10, 320) == MenuHit::None);
     TEST_ASSERT_TRUE(menuHit(206, 10, 320) == MenuHit::None);
-    TEST_ASSERT_TRUE(menuHit(207, 10, 320) == MenuHit::None);
-    TEST_ASSERT_TRUE(menuHit(240, 10, 320) == MenuHit::None);
+    TEST_ASSERT_TRUE(menuHit(207, 10, 320) == MenuHit::Wifi);
+    TEST_ASSERT_TRUE(menuHit(240, 10, 320) == MenuHit::Wifi);
     // header text area
     TEST_ASSERT_TRUE(menuHit(20, 10, 320) == MenuHit::None);
 }
@@ -197,6 +198,42 @@ static void test_hit_out_of_screen_is_none(void) {
     TEST_ASSERT_TRUE(menuHit(1000, 70, 320) == MenuHit::None);
 }
 
+// ---- Phase 4 (PHASE4 §5): MenuHit::Wifi == headerHit(x,y,w) == HIT_THEME ----
+static void test_hit_wifi_region_matches_headerhit_theme(void) {
+    const int widths[] = {320, 240};
+    for (int w : widths) {
+        for (int y = -2; y <= 40; ++y) {
+            for (int x = -2; x <= w + 2; ++x) {
+                bool theme = headerHit(x, y, w) == HIT_THEME;
+                bool wifi = menuHit(x, y, w) == MenuHit::Wifi;
+                TEST_ASSERT_EQUAL_MESSAGE(theme, wifi, "Wifi region != HIT_THEME region");
+            }
+        }
+    }
+}
+static void test_hit_wifi_explicit_points(void) {
+    TEST_ASSERT_EQUAL_INT(210, themeBtnX(320));
+    TEST_ASSERT_TRUE(menuHit(210, 3, 320) == MenuHit::Wifi);
+    TEST_ASSERT_TRUE(menuHit(224, 14, 320) == MenuHit::Wifi);
+    TEST_ASSERT_TRUE(menuHit(207, 0, 320) == MenuHit::Wifi);
+    TEST_ASSERT_TRUE(menuHit(240, 29, 320) == MenuHit::Wifi);
+    TEST_ASSERT_TRUE(menuHit(206, 10, 320) == MenuHit::None);
+    TEST_ASSERT_TRUE(menuHit(241, 10, 320) == MenuHit::Rotate);     // rotate unchanged
+    TEST_ASSERT_TRUE(menuHit(224, 30, 320) == MenuHit::None);
+    TEST_ASSERT_TRUE(menuHit(224, -1, 320) == MenuHit::None);
+    // follows screenW
+    TEST_ASSERT_TRUE(menuHit(themeBtnX(240) + 5, 10, 240) == MenuHit::Wifi);
+}
+static void test_hit_others_unchanged_after_wifi(void) {
+    TEST_ASSERT_TRUE(menuHit(160, 70, 320) == MenuHit::Center);
+    TEST_ASSERT_TRUE(menuHit(80, 170, 320) == MenuHit::System);
+    TEST_ASSERT_TRUE(menuHit(240, 170, 320) == MenuHit::Ai);
+    TEST_ASSERT_TRUE(menuHit(260, 10, 320) == MenuHit::Rotate);
+    TEST_ASSERT_TRUE(menuHit(244, 3, 320) == MenuHit::Rotate);
+    TEST_ASSERT_TRUE(menuHit(4, 70, 320) == MenuHit::None);
+    TEST_ASSERT_TRUE(menuHit(160, 114, 320) == MenuHit::None);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_sys_never_live_is_none);
@@ -218,5 +255,8 @@ int main(int, char**) {
     RUN_TEST(test_hit_rotate_follows_screenW);
     RUN_TEST(test_hit_big_buttons_use_fixed_coordinates);
     RUN_TEST(test_hit_out_of_screen_is_none);
+    RUN_TEST(test_hit_wifi_region_matches_headerhit_theme);
+    RUN_TEST(test_hit_wifi_explicit_points);
+    RUN_TEST(test_hit_others_unchanged_after_wifi);
     return UNITY_END();
 }

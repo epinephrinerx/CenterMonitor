@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <ArduinoJson.h>
 #include <Preferences.h>
 #include <SPI.h>
 #include <TFT_eSPI.h>
@@ -20,8 +21,12 @@
 #include "route.h"
 #include "sys/pet_view.h"
 #include "sys/ui.h"
+#include "wifi_link.h"
+#include "wifi_portal.h"
+#include "wifi_view.h"
+#include "wifictl.h"
 
-enum class Screen : uint8_t { Menu, Center, System, Ai };
+enum class Screen : uint8_t { Menu, Center, System, Ai, Wifi, Setup };
 
 constexpr int TOUCH_PIN_CLK = 25, TOUCH_PIN_MISO = 39, TOUCH_PIN_MOSI = 32;
 constexpr int TOUCH_PIN_CS = 33, TOUCH_PIN_IRQ = 36;
@@ -38,6 +43,8 @@ static uint8_t rotation = 3;
 static Screen screen = Screen::Menu;
 static bool redraw = true;
 static uint32_t aiTurn = 0;
+static uint32_t forgetAt = 0, usbDataAt = 0, tcpDataAt = 0;
+static bool forgetPending = false, haveUsbData = false, haveTcpData = false;
 
 static feed::LineBuffer lines;
 static feed::Live live{};
@@ -58,9 +65,9 @@ static void printHeap() {
                 static_cast<unsigned>(ESP.getMaxAllocHeap()));
 }
 
-static void printProtocolLine(const char* line) {
-  Serial.print(line);
-  Serial.print('\n');
+static void printProtocolLine(Print& out, const char* line) {
+  out.print(line);
+  out.print('\n');
 }
 
 static void copyRawLine(char* dst, size_t cap, const char* line, size_t len) {
@@ -151,7 +158,7 @@ static void touchPoint(int& x, int& y) {
                 0, tft.height() - 1);
 }
 
-static bool diagCommand(const char* line, size_t len) {
+static bool diagCommand(Print& out, const char* line, size_t len) {
   if (len && line[len - 1] == '\r') --len;
   auto eq = [&](const char* command) {
     return len == strlen(command) && !memcmp(line, command, len);
@@ -159,33 +166,33 @@ static bool diagCommand(const char* line, size_t len) {
   if (eq("{\"k\":\"diag\"}")) {
     feed::diagSetOverflows(diag, lines.overflows());
     feed::diagReport(diag, millis(), diagBuf, sizeof diagBuf);
-    printProtocolLine(diagBuf);
+    printProtocolLine(out, diagBuf);
     return true;
   }
   if (eq("{\"k\":\"diag_last\"}")) {
-    printProtocolLine(diag.live_raw_last);
+    printProtocolLine(out, diag.live_raw_last);
     return true;
   }
   if (eq("{\"k\":\"diag_minute\"}")) {
-    printProtocolLine(rawMinute);
+    printProtocolLine(out, rawMinute);
     return true;
   }
   if (eq("{\"k\":\"diag_minute_bad\"}")) {
-    printProtocolLine(rawBadMinute);
+    printProtocolLine(out, rawBadMinute);
     return true;
   }
   if (eq("{\"k\":\"diag_reset\"}")) {
     feed::diagReset(diag, millis(), lines.overflows());
     rawMinute[0] = rawBadMinute[0] = 0;
-    printProtocolLine("{\"k\":\"diag_reset\",\"ok\":true}");
+    printProtocolLine(out, "{\"k\":\"diag_reset\",\"ok\":true}");
     return true;
   }
   return false;
 }
 
-static void handleAi(char* s, size_t len) {
+static void handleAi(Print& out, char* s, size_t len) {
   if (len >= AI_MAX) {
-    Serial.println("err too_long");
+    out.println("err too_long");
     return;
   }
   while (*s == ' ' || *s == '\r') ++s;
@@ -196,7 +203,7 @@ static void handleAi(char* s, size_t len) {
   static aiv::Snapshot incoming;
   String error;
   if (!aiv::parseFrame(s, incoming, error)) {
-    Serial.printf("err %s\n", error.c_str());
+    out.printf("err %s\n", error.c_str());
     return;
   }
   bool changed = incoming.style != STYLE_KEEP &&
@@ -209,8 +216,8 @@ static void handleAi(char* s, size_t len) {
   hasSnap = true;
   frameMs = millis();
   aiDirty = true;
-  Serial.println("ok");
-  if (changed) Serial.printf("style %u\n", aiv::uiStyle());
+  out.println("ok");
+  if (changed) out.printf("style %u\n", aiv::uiStyle());
 }
 
 static void onLive() {
@@ -230,12 +237,24 @@ static void onLive() {
 
 static void handleFeed(const char* line, size_t len) {
   auto result = feed::parseLine(line, len, live, minuteData);
+  bool privateCommand = false;
+  if (result.kind == feed::Kind::Live || result.kind == feed::Kind::Minute) {
+    JsonDocument filtered, filter;
+    filter["cm"] = true;
+    if (!deserializeJson(filtered, line, len, DeserializationOption::Filter(filter))) {
+      JsonVariantConst command = filtered["cm"];
+      privateCommand = !command.isUnbound();
+    }
+  }
   uint32_t bad = diag.minute_shape_bad + diag.minute_shape_partial;
   feed::diagOnLine(diag, line, len, result, live, minuteData, millis());
+  if (privateCommand && result.kind == feed::Kind::Live)
+    strlcpy(diag.live_raw_last, "{\"cm\":\"redacted\"}", sizeof diag.live_raw_last);
   feed::diagSetOverflows(diag, lines.overflows());
   if (result.kind == feed::Kind::Live) onLive();
   if (result.kind == feed::Kind::Minute) {
-    copyRawLine(rawMinute, sizeof rawMinute, line, len);
+    if (privateCommand) strlcpy(rawMinute, "{\"cm\":\"redacted\"}", sizeof rawMinute);
+    else copyRawLine(rawMinute, sizeof rawMinute, line, len);
     if (!rawBadMinute[0] &&
         (diag.minute_shape_bad + diag.minute_shape_partial) > bad) {
       std::memcpy(rawBadMinute, rawMinute, sizeof rawBadMinute);
@@ -243,28 +262,69 @@ static void handleFeed(const char* line, size_t len) {
   }
 }
 
-static void dispatchLine(const char* line, size_t len) {
-  if (diagCommand(line, len)) return;
-  switch (route::classify(line, len)) {
+static void dispatchLine(Print& out, const char* line, size_t len, bool tcp = false) {
+  size_t first = 0;
+  while (first < len && (line[first] == ' ' || line[first] == '\r')) ++first;
+  if (len >= first && len - first >= 4 && !memcmp(line + first, "{\"cm", 4) && len >= 4096) {
+    out.println("cm err too_long"); return;
+  }
+  if (diagCommand(out, line, len)) return;
+  const route::Kind kind = route::classify(line, len);
+  if (kind == route::Kind::Feed || kind == route::Kind::Ai) {
+    if (tcp) { haveTcpData = true; tcpDataAt = millis(); }
+    else { haveUsbData = true; usbDataAt = millis(); }
+  }
+  switch (kind) {
     case route::Kind::Empty:
       break;
     case route::Kind::Ping:
-      printProtocolLine("pong aimonitor-cyd 1");
+      printProtocolLine(out, "pong aimonitor-cyd 1");
       break;
     case route::Kind::Ai: {
       if (len >= AI_MAX) {
-        Serial.println("err too_long");
+        out.println("err too_long");
         break;
       }
       static char aiLine[4096];
       memcpy(aiLine, line, len);
       aiLine[len] = 0;
-      handleAi(aiLine, len);
+      handleAi(out, aiLine, len);
       break;
     }
     case route::Kind::Feed:
       handleFeed(line, len);
       break;
+    case route::Kind::Cmd: {
+      if (tcp) { out.println("cm err usb_only"); break; }
+      char cmdSsid[33]{}, cmdPass[64]{};
+      wifictl::Cmd cmd = wifictl::parseCmd(line, len, cmdSsid, sizeof cmdSsid,
+                                           cmdPass, sizeof cmdPass);
+      if (cmd.kind == wifictl::Kind::Set) {
+        if (wifiLink::set(cmdSsid, cmdPass, millis())) out.println("cm wifi_set ok");
+        else out.println("cm wifi_set err busy");
+      } else if (cmd.kind == wifictl::Kind::Status) {
+        const char* status = "unset";
+        switch (wifiLink::state()) {
+          case wifictl::State::Connecting: status = "connecting"; break;
+          case wifictl::State::Connected: status = "connected"; break;
+          case wifictl::State::Failed: status = "failed"; break;
+          case wifictl::State::Portal: status = "portal"; break;
+          default: break;
+        }
+        char safeSsid[33]{}; strlcpy(safeSsid, wifiLink::ssid(), sizeof safeSsid);
+        for (char* p = safeSsid; *p; ++p) if (*p == ' ') *p = '_';
+        if (!safeSsid[0]) strlcpy(safeSsid, "-", sizeof safeSsid);
+        if (wifiLink::state() == wifictl::State::Connected)
+          out.printf("cm wifi %s ssid=%s ip=%s rssi=%d\n", status, safeSsid,
+                     wifiLink::ip(), wifiLink::rssi());
+        else out.printf("cm wifi %s ssid=%s ip=- rssi=-\n", status, safeSsid);
+      } else if (cmd.kind == wifictl::Kind::Forget) {
+        wifiLink::forget(millis()); out.println("cm wifi_forget ok");
+      } else if (cmd.kind == wifictl::Kind::BadArgs) out.println("cm wifi_set err bad_args");
+      else out.println("cm err unknown");
+      memset(cmdPass, 0, sizeof cmdPass);
+      break;
+    }
   }
 }
 
@@ -273,7 +333,7 @@ static void pollSerial() {
     int c = Serial.read();
     if (c < 0) break;
     if (!lines.push((char)c)) continue;
-    dispatchLine(lines.line(), lines.length());
+    dispatchLine(Serial, lines.line(), lines.length());
   }
   feed::diagSetOverflows(diag, lines.overflows());
 }
@@ -283,6 +343,7 @@ static void goTo(Screen s) {
   if (screen == Screen::Ai) aiv::uiReleaseSprites();
   if (screen == Screen::Center) centerLeave();
   screen = s;
+  forgetPending = false;
   redraw = true;
   if (s == Screen::Center) centerEnter();
   if (s == Screen::System) {
@@ -295,18 +356,22 @@ static void goTo(Screen s) {
   printHeap();
 }
 
-static void renderMenuOrCenter(uint32_t now) {
-  char clock[8] = "--:--";
+static void clockText(uint32_t now, char* clock, size_t cap) {
+  strlcpy(clock, "--:--", cap);
   if (haveClock) {
     char sec[4];
     feed::fmtClock(feed::clockNow(anchorEpoch, anchorMs, now), clock,
-                   sizeof clock, sec, sizeof sec);
+                   cap, sec, sizeof sec);
   } else if (hasSnap && snap.now) {
     uint32_t epoch = snap.now + (now - frameMs) / 1000 + snap.tzMin * 60;
-    snprintf(clock, sizeof clock, "%02lu:%02lu",
+    snprintf(clock, cap, "%02lu:%02lu",
              (unsigned long)((epoch / 3600) % 24),
              (unsigned long)((epoch / 60) % 60));
   }
+}
+
+static void renderMenuOrCenter(uint32_t now) {
+  char clock[8]; clockText(now, clock, sizeof clock);
   static Src drawnSys = Src::Lost, drawnAi = Src::Lost;
   static char drawnClock[8] = "";
   Src ss = sysState(everLive, lastLive, now);
@@ -347,6 +412,21 @@ static void render(uint32_t now) {
   if (screen == Screen::Menu || screen == Screen::Center) renderMenuOrCenter(now);
   if (screen == Screen::System) sysv::uiTick(now);
   if (screen == Screen::Ai) renderAi(now);
+  if (screen == Screen::Wifi) {
+    char clock[8]; clockText(now, clock, sizeof clock);
+    const bool usb = haveUsbData && (uint32_t)(now - usbDataAt) <= 10000;
+    const bool tcp = haveTcpData && (uint32_t)(now - tcpDataAt) <= 10000;
+    if (forgetPending && (uint32_t)(now - forgetAt) >= 5000) forgetPending = false;
+    wifiDraw(wifiLink::state(), wifiLink::ssid(), wifiLink::ip(), wifiLink::rssi(),
+             usb ? (tcp ? "USB+WiFi" : "USB") : (tcp ? "WiFi" : "none"),
+             clock, forgetPending, redraw);
+    redraw = false;
+  }
+  if (screen == Screen::Setup) {
+    wifiSetupDraw(wifiPortal::apPassword(), wifiPortal::resultText(),
+                  wifiPortal::remainingSeconds(now), redraw);
+    redraw = false;
+  }
 }
 
 static void tapMenu(int x, int y) {
@@ -362,6 +442,9 @@ static void tapMenu(int x, int y) {
       break;
     case MenuHit::Ai:
       goTo(Screen::Ai);
+      break;
+    case MenuHit::Wifi:
+      goTo(Screen::Wifi);
       break;
     default:
       break;
@@ -412,12 +495,28 @@ static void tapAi(int x, int y) {
 }
 
 static void shortTap(int x, int y) {
-  if (screen == Screen::Menu) tapMenu(x, y);
+  if (screen == Screen::Setup) {
+    if (wifictl::setupHit(x, y) == wifictl::SetupHit::Cancel) {
+      wifiPortal::cancel(millis()); goTo(Screen::Wifi);
+    }
+  } else if (screen == Screen::Menu) tapMenu(x, y);
   else if (screen == Screen::System) {
     if (homeHit(x, y) && y <= 24) goTo(Screen::Menu);
     else tapSystem(x, y);
   } else if (homeHit(x, y)) goTo(Screen::Menu);
-  else if (screen == Screen::Ai) tapAi(x, y);
+  else if (screen == Screen::Wifi) {
+    const uint32_t now = millis();
+    if (headerHit(x, y, tft.width()) == HIT_ROTATE) rotate();
+    else if (wifictl::pageHit(x, y) == wifictl::PageHit::Setup) {
+      forgetPending = false;
+      if (wifiPortal::begin(now)) goTo(Screen::Setup);
+    } else if (wifictl::pageHit(x, y) == wifictl::PageHit::Forget &&
+               wifiLink::state() != wifictl::State::Unset) {
+      if (forgetPending && (uint32_t)(now - forgetAt) < 5000) {
+        wifiLink::forget(now); forgetPending = false;
+      } else { forgetPending = true; forgetAt = now; }
+    }
+  } else if (screen == Screen::Ai) tapAi(x, y);
   else if (headerHit(x, y, tft.width()) == HIT_ROTATE) rotate();
   else if (centerHitPet(x, y)) sysv::petViewTap();
 }
@@ -477,6 +576,7 @@ void setup() {
   prefs.begin("centermon", false);
   sysPrefs.begin("sysmonesp", false);
   aiPrefs.begin("aimonitor", false);
+  wifiLink::begin();
   restoreRotation();
   restoreViews();
   sysv::uiBegin();
@@ -499,6 +599,12 @@ static void tickSecond(uint32_t now) {
 void loop() {
   pollSerial();
   uint32_t now = millis();
+  wifiLink::tick(now);
+  wifiPortal::tick(now);
+  if (screen == Screen::Setup && !wifiPortal::active()) goTo(Screen::Wifi);
+  wifiLink::pollTcp([](Print& out, const char* line, size_t len) {
+    dispatchLine(out, line, len, true);
+  });
   static uint32_t second = 0;
   if (now - second >= 1000) {
     second = now;
