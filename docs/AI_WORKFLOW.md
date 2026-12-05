@@ -75,6 +75,8 @@
   นั้นง่ายเกินไป · **ซ้ำกับ Coding Owner, Inspector, Reviewer หรือ Integrator ได้** เพราะ Session หลัก
   แค่ส่งต่อรายงานของบทบาทเหล่านั้นครบทุกข้อ ไม่ได้ให้คะแนนงานนั้น (§5.10)
 
+**บันทึกการสลับ (2026-12-05 14:35):** WO1 (agy Gemini 4 Hydrogen) รันแบบ headless ไม่ได้ — ถูกปฏิเสธ permission ของคำสั่งก่อนแก้ไฟล์ใด ๆ สองครั้ง (รวมรอบที่ใส่ allow-list แล้ว) → งานเฟส 1 สลับไป WO2 (Codex GPT-6-Luna) session ที่สอง ตามกติกาสลับ Writing Owner · Inspector (agy) ยังใช้ได้เพราะอ่านไฟล์อย่างเดียว
+
 ### ขอบเขตการทำงานของ agent
 
 - Max Sessions ต่อ agent: `4`

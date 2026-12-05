@@ -1,0 +1,114 @@
+#include "controls.h"
+#include <stdio.h>
+#include <string.h>
+
+// ---------- §1.1 ทิศจอ (R-001) ----------
+uint8_t landscapeRotation(uint8_t saved) {
+  // แนวนอนมีทิศเดียวที่ใช้: 1 กับ 3 คงค่าเดิม ที่เหลือ (0, 2 และค่าอื่นถึง 255)
+  // รวมถึง NVS เดิมที่เคยบันทึกแนวตั้ง → กลับทิศตั้งต้น
+  return (saved == 1 || saved == 3) ? saved : ROTATION_LANDSCAPE_DEFAULT;
+}
+
+uint8_t flipRotation(uint8_t current) {
+  if (current == 1) return 3;
+  if (current == 3) return 1;
+  // ค่าอื่นทุกค่า = flipRotation(landscapeRotation(current)) ซึ่งเป็น 1 เสมอ
+  return 1;
+}
+
+// ---------- §1.2 ปุ่มในแถบบน ----------
+int rotateBtnX(int screenW) { return screenW - 6 - CLOCK_W - 6 - BTN_W; }
+
+int themeBtnX(int screenW) { return rotateBtnX(screenW) - BTN_GAP - BTN_W; }
+
+int pauseBtnX(int screenW) { return themeBtnX(screenW) - BTN_GAP - BTN_W; }
+
+HeaderHit headerHit(int x, int y, int screenW) {
+  // นอกแถวปุ่ม (รวมกดเลยขอบล่างแถบบนเกิน 1 px) ไม่โดนปุ่มใด
+  if (y < 0 || y > HEADER_H + BTN_HIT_BELOW) return HIT_NONE;
+  const int r = rotateBtnX(screenW), t = themeBtnX(screenW), p = pauseBtnX(screenW);
+  const int g = BTN_GAP / 2;   // แบ่งกึ่งกลางช่องว่างระหว่างปุ่ม
+  const int s = BTN_HIT_SLACK;  // ขยายพื้นที่กดเผื่อ touch คลาดเล็กน้อย
+  if (x >= r - g && x <= r + BTN_W + s) return HIT_ROTATE;
+  if (x >= t - g && x < r - g) return HIT_THEME;
+  if (x >= p - s && x < t - g) return HIT_PAUSE;
+  return HIT_NONE;
+}
+
+bool homeHit(int x, int y) {
+  return x >= 0 && x <= 27 && y >= 0 && y <= HEADER_H + BTN_HIT_BELOW;
+}
+
+// ---------- §1.3 การเปลี่ยนหน้า (R-002) ----------
+bool shouldAutoTurn(bool paused, int pageCount, uint32_t msSinceLastTurn) {
+  return !paused && pageCount > 1 && msSinceLastTurn >= PAGE_ROTATE_MS;
+}
+
+int pageIndexFor(const uint8_t* pageCats, int pageCount, uint8_t cat) {
+  if (pageCats != nullptr && pageCount > 0)
+    for (int i = 0; i < pageCount; i++)
+      if (pageCats[i] == cat) return i;
+  return 0;
+}
+
+// ---------- เฟส 2 §1.1 รูปแบบการแสดงผล (R-003) ----------
+uint8_t styleFromField(bool present, const char* value) {
+  if (!present) return STYLE_KEEP;
+  if (value != nullptr && strcmp(value, "bar") == 0) return STYLE_BAR;
+  return STYLE_GAUGE;
+}
+
+uint8_t sanitizeStyle(uint8_t stored) {
+  return stored == STYLE_BAR ? STYLE_BAR : STYLE_GAUGE;
+}
+
+// ---------- เฟส 2 §1.2 เลย์เอาต์แถวของแบบแถบ ----------
+BarRows barRows(int n, int bodyH) {
+  if (n <= 0 || bodyH <= 0) return {0, 0, false, false, false};
+  int rows = n > BAR_ROWS_MAX ? BAR_ROWS_MAX : n;
+  int rowH = bodyH / rows;
+  if (rowH > 80) rowH = 80;
+  return {rows, rowH, rowH >= 65, rowH >= 70, rowH < 48};
+}
+
+int barFillWidth(int trackW, bool hasPct, float pct, int minW) {
+  if (!hasPct || trackW <= 0) return 0;
+  float p = (pct > 0.0f) ? (pct > 100.0f ? 100.0f : pct) : 0.0f;
+  int w = (int)(trackW * p / 100.0f + 0.5f);
+  if (p > 0.0f && w < minW) w = minW;
+  if (w > trackW) w = trackW;
+  return w;
+}
+
+// ---------- เฟส 2 §1.3 ข้อความนับถอยหลัง ----------
+bool countdownText(uint32_t reset, uint32_t now, bool session, char* unit, char* compact, size_t n) {
+  if (unit == nullptr || compact == nullptr || n == 0) return false;
+  if (reset == 0 || now == 0) return false;
+
+  if (session) {
+    unsigned long t = reset > now ? (unsigned long)(reset - now) : 0UL;
+    snprintf(unit, n, "%luh %02lum %02lus", t / 3600, (t % 3600) / 60, t % 60);
+    snprintf(compact, n, "%luh %02lum %02lus", t / 3600, (t % 3600) / 60, t % 60);
+    return true;
+  }
+
+  if (reset <= now) {
+    snprintf(unit, n, "reset now");
+    snprintf(compact, n, "now");
+    return true;
+  }
+
+  unsigned long t = (unsigned long)(reset - now);
+  unsigned long d = t / 86400, h = (t % 86400) / 3600, m = (t % 3600) / 60, sec = t % 60;
+  if (d > 0) {
+    snprintf(unit, n, "%lud %02luh %02lum", d, h, m);
+    snprintf(compact, n, "%lud %02lu:%02lu", d, h, m);
+  } else if (h > 0) {
+    snprintf(unit, n, "%luh %02lum %02lus", h, m, sec);
+    snprintf(compact, n, "%lu:%02lu:%02lu", h, m, sec);
+  } else {
+    snprintf(unit, n, "%lum %02lus", m, sec);
+    snprintf(compact, n, "%lu:%02lu", m, sec);
+  }
+  return true;
+}
