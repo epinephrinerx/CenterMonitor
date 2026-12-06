@@ -10,7 +10,10 @@ namespace sysv {
 // Screen layout of phase 1 (R-ESP-001 §6). Every area owns a sprite; this
 // module paces its own redraws from uiTick(). main.cpp feeds it data.
 
-void uiBegin();                                  // allocate sprites and initialize; no TFT writes
+void uiBegin();                                  // initialize state only; no sprites, no TFT writes (§11 rule 16)
+void uiEnter();                                  // allocate all sprites when the SYS screen is shown
+void uiEnterPet();                               // pet sprite only (Center screen)
+void uiLeave();                                  // free every sprite; data keeps updating
 void uiTick(uint32_t nowMs);                     // paced redraws; call every loop
 void uiOnLive(const feed::Live& live);           // status + header refresh
 void uiOnLink(feed::Link link);                  // status refresh when the link changes

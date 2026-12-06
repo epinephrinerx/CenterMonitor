@@ -342,7 +342,6 @@ void wrapMessage(const char* text) {
   g_msgLine1[0] = '\0';
   g_msgLine2[0] = '\0';
   g_msgMore = false;
-  if (!okMsg) return;
 
   const char* p = text;
   for (int line = 0; line < 2; ++line) {
@@ -529,6 +528,7 @@ void pollHud(uint32_t now) {
   const bool head =
       (hud.aura != g_hud.aura) || (hud.level != g_hud.level);
   const bool meta = (hud.page != g_hud.page) || (hud.pages != g_hud.pages);
+  if (hud.level != g_hud.level) g_statusDirty = true;
   g_hud = hud;
   if (head) g_headDirty = true;
 
@@ -558,13 +558,32 @@ void pollHud(uint32_t now) {
 
 }  // namespace
 
-void uiBegin() {
+void uiEnter() {
   // Order matters: the pet sprite first, then the table's order (§6).
-  okPet = allocArea(sPet, A_PET, 16, "pet");
-  okStatus = allocArea(sStatus, A_STATUS, 8, "status");
-  okMsg = allocArea(sMsg, A_MSG, 8, "message");
-  okHead = allocArea(sHead, A_HEAD, 16, "header");
-  okFoot = allocArea(sFoot, A_FOOT, 8, "footer");
+  if (!okPet) okPet = allocArea(sPet, A_PET, 16, "pet");
+  if (!okStatus) okStatus = allocArea(sStatus, A_STATUS, 8, "status");
+  if (!okMsg) okMsg = allocArea(sMsg, A_MSG, 8, "message");
+  if (!okHead) okHead = allocArea(sHead, A_HEAD, 16, "header");
+  if (!okFoot) okFoot = allocArea(sFoot, A_FOOT, 8, "footer");
+  g_hud = petHud();
+  g_statusDirty = true;
+  g_rotDirty = true;
+}
+
+void uiEnterPet() {
+  if (!okPet) okPet = allocArea(sPet, A_PET, 16, "pet");
+}
+
+void uiLeave() {
+  sPet.deleteSprite();
+  sStatus.deleteSprite();
+  sMsg.deleteSprite();
+  sHead.deleteSprite();
+  sFoot.deleteSprite();
+  okPet = okStatus = okMsg = okHead = okFoot = false;
+}
+
+void uiBegin() {
   feed::clear(g_live);
   g_link = feed::Link::Waiting;
   g_hud = petHud();

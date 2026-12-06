@@ -221,12 +221,16 @@ void ensureSprite(int w, int h) {
   if (w == sprW && h == sprH) return;
   spr.deleteSprite();
   spr.setColorDepth(16);
-  if (spr.createSprite(w, h)) {
-    sprW = w;
-    sprH = h;
-  } else {
-    sprW = sprH = 0;
+  if (spr.createSprite(w, h) == nullptr) {
+    spr.deleteSprite();
+    spr.setColorDepth(8);  // heap fragmented (WiFi up): fall back to 8-bit
+    if (spr.createSprite(w, h) == nullptr) {
+      sprW = sprH = 0;
+      return;
+    }
   }
+  sprW = w;
+  sprH = h;
 }
 
 void fitText(TFT_eSprite& s, char* text, int maxW, uint8_t font) {
@@ -349,7 +353,11 @@ void drawFrame(TFT_eSprite& s, int w, int h) {
 void drawHeader(const UiState& st) {
   if (!hdr.created()) {
     hdr.setColorDepth(16);
-    hdr.createSprite(W, HEADER_H);
+    if (hdr.createSprite(W, HEADER_H) == nullptr) {
+      hdr.deleteSprite();
+      hdr.setColorDepth(8);
+      if (hdr.createSprite(W, HEADER_H) == nullptr) return;  // no header this frame
+    }
   }
   hdr.fillSprite(cc.frame);
   hdr.drawLine(5, 13, 12, 6, cc.hdrInk2);

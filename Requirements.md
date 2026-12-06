@@ -17,7 +17,7 @@
 
 | | |
 |---|---|
-| สถานะ | 🧪 รอตรวจรับ — โค้ดเฟส 1 ผ่าน build/เทสต์ native/รีวิวแล้ว 2026-12-05 · ยังไม่ได้ทดสอบบนบอร์ด |
+| สถานะ | 🧪 รอตรวจรับ — 2026-12-06 แก้ Out of memory แล้ว (sprite SYS จองเฉพาะตอนแสดง · PHASE1 §11.16–17) ผู้ใช้ทดสอบสลับหน้าขณะต่อ WiFi: "ใช้ได้ปรกติครับ" · heap เมนู 168164/max 110580 กลับค่าเดิมทุกรอบ |
 | วันที่ | 2026-12-05 |
 | แตะส่วนไหน | `platformio.ini` · `src/main.cpp` (รับสองโปรโตคอลบนพอร์ตเดียว, NVS) · `src/menu_view.*` (ใหม่) · `src/sys/*` (ยกจาก `D:\Dev\ESP32\SystemMonitor-ESP` src/ + lib/) · `src/ai/*` (ยกจาก `D:\Dev\ESP32\AIMonitor-ESP` src/) · `tools/send_mock.py` (ส่งสองชุดสลับกัน) · `test/` · `LICENSE` |
 | เกี่ยวกับ | [[R-CM-002]] หน้า Center · [[R-CM-003]] bridge ฝั่ง PC · แทน R-ESP-006 ของ SystemMonitor-ESP · สัญญา feed v2 (`D:\Dev\Apps\SystemMonitor\Docs\ESP32_FEED.md`) · AIMonitor protocol v1 (`D:\Dev\ESP32\AIMonitor-ESP\docs\PROTOCOL.md`) |

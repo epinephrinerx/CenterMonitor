@@ -341,14 +341,13 @@ static void pollSerial() {
 static void goTo(Screen s) {
   if (screen == s) return;
   if (screen == Screen::Ai) aiv::uiReleaseSprites();
-  if (screen == Screen::Center) centerLeave();
+  if (screen == Screen::Center) { centerLeave(); sysv::uiLeave(); }
+  if (screen == Screen::System) sysv::uiLeave();
   screen = s;
   forgetPending = false;
   redraw = true;
-  if (s == Screen::Center) centerEnter();
-  if (s == Screen::System) {
-    sysv::uiRotationChanged();
-  }
+  if (s == Screen::Center) { centerEnter(); sysv::uiEnterPet(); }
+  if (s == Screen::System) sysv::uiEnter();
   if (s == Screen::Ai) {
     aiv::uiOrientationChanged();
     aiTurn = millis();
