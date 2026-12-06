@@ -1,14 +1,17 @@
 import threading
+import os
 import time
 import json
 import socket
 import select
+import errno
 
 try:
     import serial
 except ImportError:  # Keep --help usable before optional runtime dependencies are installed.
     serial = None
 
+from .config import _fix_host
 from .routing import route_reply
 
 LIMIT = 16384
@@ -17,6 +20,9 @@ WRITE_TIMEOUT = 0.3
 BOARD_WRITE_TIMEOUT = 2.0
 ACTIVE_WINDOW = 120
 CONNECT_TIMEOUT = 3.0
+LOOPBACK = "127.0.0.1"
+CLIENT_BUFFER_LIMIT = 65536
+CLIENT_STALL_TIMEOUT = 2.0
 
 
 class _AddressLookup:
@@ -175,7 +181,8 @@ def _get(obj, key, default=None):
 def is_active(side, now):
     """Spec §5: open, has received a line, and the last one is at most 120 s old."""
     last_rx = _get(side, "last_rx")
-    return bool(_get(side, "open", False)) and last_rx is not None and now - last_rx <= ACTIVE_WINDOW
+    held = _get(side, "client", False) if _get(side, "mode", "serial") == "tcp" else _get(side, "open", False)
+    return bool(held) and last_rx is not None and now - last_rx <= ACTIVE_WINDOW
 
 
 def overall_color(status, now):
@@ -184,7 +191,13 @@ def overall_color(status, now):
     configured = []
     for name in ("sys", "ai"):
         side = _get(status, name, {})
-        if _get(side, "port", ""):
+        if _get(side, "mode", "serial") == "tcp":
+            # A TCP side counts as configured only while a client is attached (PHASE5 §11.6).
+            if _get(side, "error", None):
+                return "yellow"
+            if _get(side, "client", False):
+                configured.append(side)
+        elif _get(side, "port", ""):
             configured.append(side)
     if configured and all(is_active(s, now) for s in configured):
         return "green"
@@ -194,7 +207,8 @@ def overall_color(status, now):
 class Bridge:
     def __init__(self, config, port_factory=None, reconnect_interval=2.0):
         self.config = dict(config) if isinstance(config, dict) else {
-            k: getattr(config, k) for k in ("board", "sys", "ai") if hasattr(config, k)}
+            k: getattr(config, k) for k in ("board", "sys", "ai", "host_mode", "sys_tcp_port", "ai_tcp_port")
+            if hasattr(config, k)}
         self.port_factory = port_factory or (serial.Serial if serial is not None else _missing_serial)
         self.reconnect_interval = reconnect_interval
         self._lock = threading.RLock()
@@ -214,10 +228,19 @@ class Bridge:
         self._sides = {n: self._new_side(n) for n in ("sys", "ai")}
         self.on_cmd_reply = None
 
+    def _host_target(self, name):
+        """("tcp", port) or ("serial", COM name) for a side, from the current config."""
+        fixed = _fix_host(dict(self.config))
+        if fixed["host_mode"] == "tcp":
+            return "tcp", fixed[name + "_tcp_port"]
+        return "serial", self.config.get(name, "") or ""
+
     def _new_side(self, name):
-        return dict(port=self.config.get(name, "") or "", open=False, error=None,
+        mode, port = self._host_target(name)
+        return dict(port=port, mode=mode, open=False, error=None, connected=False,
                     lines_in=0, lines_out=0, dropped=0, last_rx=None,
-                    handle=None, buffer=bytearray(), discard=False)
+                    handle=None, buffer=bytearray(), discard=False,
+                    listener=None, sock=None, outbuf=bytearray(), stall=None)
 
     def start(self):
         """Start the worker. Returns False if the previous worker is still alive (refused)."""
@@ -257,14 +280,15 @@ class Bridge:
             self._close_all()
         # else: the worker closes the ports itself when it exits; start() refuses until then.
 
-    def _close_all(self):
+    def _close_all(self, keep=()):
         with self._lock:
             board = self._board
             self._close_board()
             if not self._is_open(board):
                 self._pause_changed.set()
-            for side in self._sides.values():
-                self._close_side(side)
+            for name, side in self._sides.items():
+                if name not in keep:
+                    self._close_side(side)
 
     def reconfigure(self, config):
         with self._lock:
@@ -285,10 +309,16 @@ class Bridge:
                 "board_connected": bool(not self._board_paused and self._board and self._is_open(self._board)),
                 "board_error": self._board_error,
                 "board_dropped": self._board_dropped,
-                **{name: {k: (v if k not in ("handle", "buffer", "discard") else None)
-                          for k, v in side.items() if k not in ("handle", "buffer", "discard")}
-                   for name, side in self._sides.items()},
+                **{name: self._side_status(side) for name, side in self._sides.items()},
             }
+
+    @staticmethod
+    def _side_status(side):
+        info = {k: side[k] for k in ("port", "mode", "open", "error", "lines_in", "lines_out",
+                                     "dropped", "last_rx")}
+        if side["mode"] == "tcp":
+            info.update(connected=side["listener"] is not None, client=side["sock"] is not None)
+        return info
 
     def pause_board(self, port=None):
         if port is not None and str(port).casefold() != str(self.config.get("board", "")).casefold():
@@ -375,9 +405,35 @@ class Bridge:
     def _close_side(self, side):
         self._close_port(side["handle"])
         side["handle"] = None
+        self._close_client(side)
+        self._close_port(side["listener"])
+        side["listener"] = None
+        side["open"] = False
+
+    def _close_client(self, side):
+        self._close_port(side["sock"])
+        side["sock"] = None
         side["open"] = False
         side["buffer"].clear()
         side["discard"] = False
+        side["outbuf"].clear()
+        side["stall"] = None
+
+    def _listen(self, side):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            elif os.name != "nt":
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind((LOOPBACK, side["port"]))
+            sock.listen(8)
+            sock.setblocking(False)
+        except BaseException:
+            sock.close()
+            raise
+        side["listener"] = sock
+        side["error"] = None
 
     def _run(self, stop_ev):
         try:
@@ -393,8 +449,12 @@ class Bridge:
         while not stop_ev.is_set():
             if self._reconfigure_ev.is_set():
                 with self._lock:
-                    self._close_all()
-                    self._sides = {n: self._new_side(n) for n in ("sys", "ai")}
+                    # Listeners survive when only board settings changed (PHASE5 §11.4).
+                    keep = {n for n, s in self._sides.items()
+                            if s["mode"] == "tcp" and self._host_target(n) == ("tcp", s["port"])}
+                    self._close_all(keep)
+                    self._sides = {n: (self._sides[n] if n in keep else self._new_side(n))
+                                   for n in ("sys", "ai")}
                     self._board_error = None
                     self._board_dropped = 0
                     self._reconfigure_ev.clear()
@@ -420,6 +480,16 @@ class Bridge:
             if stop_ev.is_set() or self._reconfigure_ev.is_set():
                 continue
             for name, side in self._sides.items():
+                if side["mode"] == "tcp":
+                    if side["listener"] is None and now >= retry[name]:
+                        try:
+                            self._listen(side)
+                        except OSError as exc:
+                            in_use = (getattr(exc, "winerror", None) in (10048, 10013) or
+                                      exc.errno in (errno.EADDRINUSE, errno.EACCES))
+                            side["error"] = f"port {side['port']} in use" if in_use else str(exc)
+                            retry[name] = now + self.reconnect_interval
+                    continue
                 if not side["port"]:
                     continue
                 if side["handle"] is None and now >= retry[name]:
@@ -439,7 +509,10 @@ class Bridge:
                 self._failed_board(exc, retry)
             for name, side in self._sides.items():
                 try:
-                    self._poll_side(name, side, retry)
+                    if side["mode"] == "tcp":
+                        self._poll_tcp_side(name, side, retry)
+                    else:
+                        self._poll_side(name, side, retry)
                 except Exception as exc:
                     self._failed_side(side, exc, retry, name)
             stop_ev.wait(0.002)
@@ -465,6 +538,80 @@ class Bridge:
         except Exception as exc:
             self._failed_side(side, exc, retry, name)
             return
+        self._feed_side(side, data, retry)
+
+    def _poll_tcp_side(self, name, side, retry):
+        listener = side["listener"]
+        if listener is None:
+            return
+        try:
+            newest = None
+            while True:
+                try:
+                    newest_next, _ = listener.accept()
+                except (BlockingIOError, InterruptedError):
+                    break
+                except ConnectionError:
+                    continue
+                if newest is not None:
+                    self._close_port(newest)
+                newest = newest_next
+        except OSError as exc:
+            self._failed_side(side, exc, retry, name)
+            return
+        if newest is not None:
+            self._close_client(side)  # A new client replaces the old one; half lines are dropped.
+            try:
+                newest.setblocking(False)
+                newest.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                self._close_port(newest)
+            else:
+                side["sock"], side["open"] = newest, True
+        sock = side["sock"]
+        if sock is None:
+            return
+        for _ in range(8):
+            try:
+                data = sock.recv(4096)
+            except (BlockingIOError, InterruptedError):
+                break
+            except OSError:
+                self._close_client(side)
+                return
+            if not data:
+                self._close_client(side)
+                return
+            self._feed_side(side, data, retry)
+            if len(data) < 4096:
+                break
+        self._flush_client(side)
+
+    def _flush_client(self, side):
+        sock, out = side["sock"], side["outbuf"]
+        if sock is None:
+            return
+        now = time.monotonic()
+        if out:
+            try:
+                sent = sock.send(bytes(out[:16384]))
+            except (BlockingIOError, InterruptedError):
+                sent = 0
+            except OSError:
+                self._close_client(side)
+                return
+            if sent:
+                del out[:sent]
+                side["stall"] = now if out else None
+        if out:
+            if side["stall"] is None:
+                side["stall"] = now
+            elif now - side["stall"] > CLIENT_STALL_TIMEOUT:
+                self._close_client(side)  # The app stopped reading replies.
+        else:
+            side["stall"] = None
+
+    def _feed_side(self, side, data, retry):
         for byte in data:
             if byte == 10:
                 if side["discard"]:
@@ -493,18 +640,25 @@ class Bridge:
                     side["discard"] = True
 
     def _poll_board(self, retry):
+        # Drain a burst per round: one 4 KB read per 2+ ms loop tick would starve other sides.
+        for _ in range(16):
+            if not self._poll_board_once(retry):
+                return
+
+    def _poll_board_once(self, retry):
+        """Read and route one chunk. True when more data may be waiting."""
         if self._board_paused:
-            return
+            return False
         port = self._board
         if port is None:
-            return
+            return False
         try:
             waiting = port.in_waiting
             # A timed read also detects disconnects while the port is idle.
             data = port.read(max(1, min(waiting, 4096)))
         except Exception as exc:
             self._failed_board(exc, retry)
-            return
+            return False
         for byte in data:
             if byte == 10:
                 if self._board_discard:
@@ -521,7 +675,17 @@ class Bridge:
                         continue
                     side = self._sides[name]
                     host = side["handle"]
-                    if host is not None and self._is_open(host):
+                    if side["mode"] == "tcp":
+                        if side["sock"] is None:
+                            side["dropped"] += 1  # No client: drop, never replay later (PHASE5 section 11.11).
+                        elif len(side["outbuf"]) + len(line) > CLIENT_BUFFER_LIMIT:
+                            side["dropped"] += 1
+                            self._close_client(side)
+                        else:
+                            side["outbuf"] += line
+                            side["lines_out"] += 1
+                            self._flush_client(side)
+                    elif host is not None and self._is_open(host):
                         try:
                             host.write(line)
                             side["lines_out"] += 1
@@ -534,5 +698,6 @@ class Bridge:
                 if len(self._board_buf) > LIMIT:
                     self._board_buf.clear()
                     self._board_discard = True
+        return len(data) >= 4096 or waiting > len(data)
 
 

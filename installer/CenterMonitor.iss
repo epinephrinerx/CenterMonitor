@@ -1,5 +1,5 @@
 #ifndef AppVersion
-#define AppVersion "0.1.0"
+#define AppVersion "0.2.0"
 #endif
 [Setup]
 AppId={{9A11A44C-6E6E-47D6-BA40-004C3A7E0040}
@@ -22,7 +22,6 @@ Name: "flash"; Description: "Flash firmware to the board now"; Flags: unchecked
 
 [Files]
 Source: "..\dist\CenterMonitorBridge\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "vendor\com0com-extracted\*"; DestDir: "{tmp}\com0com"; Flags: deleteafterinstall recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\CenterMonitor Bridge"; Filename: "{app}\CenterMonitorBridge.exe"
@@ -50,14 +49,9 @@ type
 var
   BoardPage: TWizardPage;
   BoardBox: TNewComboBox;
-  SetupcPath, SysHost, SysBridge, AiHost, AiBridge: String;
-  DriverFailed: Boolean;
-  InstalledDriver: Boolean;
+  SetupcPath, CleanupNote: String;
   CommandNumber: Integer;
   Pairs: TPortPairs;
-
-function SetEnvironmentVariable(Name, Value: String): Integer;
-  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
 
 function Quote(Value: String): String;
 begin
@@ -112,8 +106,6 @@ var
   Port: String;
   Warning: TNewStaticText;
 begin
-  SysHost := 'COM20'; SysBridge := 'COM21';
-  AiHost := 'COM22'; AiBridge := 'COM23';
   BoardPage := CreateCustomPage(wpSelectTasks, 'Board serial port',
     'Select the USB board port or type its COM name.');
   Warning := TNewStaticText.Create(BoardPage);
@@ -247,173 +239,87 @@ begin
   if I >= 0 then Result := Pairs[I].Index = Index;
 end;
 
-procedure CollectUsedPorts(Used: TStringList);
-var
-  Names: TArrayOfString;
-  I: Integer;
-  Port: String;
-begin
-  for I := 0 to GetArrayLength(Pairs) - 1 do
-  begin Used.Add(Pairs[I].A); Used.Add(Pairs[I].B); end;
-  if RegGetValueNames(HKLM, 'HARDWARE\DEVICEMAP\SERIALCOMM', Names) then
-    for I := 0 to GetArrayLength(Names) - 1 do
-      if RegQueryStringValue(HKLM, 'HARDWARE\DEVICEMAP\SERIALCOMM', Names[I], Port) then
-        Used.Add(Uppercase(Port));
-  Used.Add(BoardPort);
-end;
-
-function EnsurePair(StartNumber: Integer; var HostPort, BridgePort: String): Boolean;
-var
-  Used: TStringList;
-  N, Slot: Integer;
-  Output, A, B: String;
-begin
-  Result := False;
-  if not ReadPairs then exit;
-  Used := TStringList.Create;
-  try
-    CollectUsedPorts(Used);
-    N := StartNumber;
-    while N < 4095 do
-    begin
-      A := 'COM' + IntToStr(N); B := 'COM' + IntToStr(N + 1);
-      Slot := FindPair(A, B);
-      { The second search must not reuse the first search's shifted pair. }
-      if (StartNumber = 22) and ((A = SysHost) or (B = SysBridge)) then Slot := -1;
-      if Slot >= 0 then
-      begin HostPort := A; BridgePort := B; Result := True; exit; end;
-      if (Used.IndexOf(A) < 0) and (Used.IndexOf(B) < 0) then
-      begin
-        if not SetupCommand('install PortName=' + A + ' PortName=' + B, Output) then exit;
-        if not ReadPairs then exit;
-        Slot := FindPair(A, B);
-        if Slot < 0 then exit;
-        { Preserve earlier ownership records on upgrades; append each created pair immediately. }
-        if not SaveStringToFile(ExpandConstant('{app}\com0com_pairs.txt'),
-          IntToStr(Pairs[Slot].Index) + ' ' + A + ' ' + B + #13#10, True) then
-          RaiseException('Cannot record created com0com pair.');
-        HostPort := A; BridgePort := B; Result := True; exit;
-      end;
-      { Each collision search independently starts at COM24/25, then COM26/27, etc. }
-      if N < 24 then N := 24 else N := N + 2;
-    end;
-  finally
-    Used.Free;
-  end;
-end;
-
-function IconExecutable(Value: String): String;
-var Delimiter: Integer;
-begin
-  Value := Trim(Value);
-  if Copy(Value, 1, 1) = '"' then
-  begin
-    Value := Copy(Value, 2, MaxInt);
-    Delimiter := Pos('"', Value);
-  end
-  else Delimiter := Pos(',', Value);
-  if Delimiter > 0 then Value := Copy(Value, 1, Delimiter - 1);
-  Result := Trim(Value);
-end;
-
-function RegisteredSetupc(RootKey: Integer): String;
-var
-  Names: TArrayOfString;
-  I: Integer;
-  Key, DisplayName, Location, Icon, Candidate: String;
-begin
-  Result := '';
-  if not RegGetSubkeyNames(RootKey, 'Software\Microsoft\Windows\CurrentVersion\Uninstall', Names) then exit;
-  for I := 0 to GetArrayLength(Names) - 1 do
-  begin
-    Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' + Names[I];
-    DisplayName := '';
-    RegQueryStringValue(RootKey, Key, 'DisplayName', DisplayName);
-    if (Pos('COM0COM', Uppercase(Names[I])) > 0) or
-       (Pos('COM0COM', Uppercase(DisplayName)) > 0) then
-    begin
-      if RegQueryStringValue(RootKey, Key, 'InstallLocation', Location) then
-      begin
-        Candidate := AddBackslash(Location) + 'setupc.exe';
-        if FileExists(Candidate) then begin Result := Candidate; exit; end;
-      end;
-      if RegQueryStringValue(RootKey, Key, 'DisplayIcon', Icon) then
-      begin
-        Candidate := AddBackslash(ExtractFileDir(IconExecutable(Icon))) + 'setupc.exe';
-        if FileExists(Candidate) then begin Result := Candidate; exit; end;
-      end;
-    end;
-  end;
-end;
-
-function LocateSetupc: String;
-begin
-  Result := RegisteredSetupc(HKLM64);
-  if Result <> '' then exit;
-  Result := RegisteredSetupc(HKLM32);
-  if Result <> '' then exit;
-  Result := RegisteredSetupc(HKCU);
-  if Result <> '' then exit;
-  Result := ExpandConstant('{autopf}\com0com\setupc.exe');
-  if FileExists(Result) then exit;
-  Result := ExpandConstant('{pf32}\com0com\setupc.exe');
-  if FileExists(Result) then exit;
-  Result := '';
-end;
-
-procedure RecordDriver;
-var Owned: String;
-begin
-  if InstalledDriver then Owned := '1' else Owned := '0';
-  if not SaveStringToFile(ExpandConstant('{app}\com0com_path.txt'), SetupcPath, False) then
-    RaiseException('Cannot record com0com setupc path.');
-  if not SaveStringToFile(ExpandConstant('{app}\com0com_installed_by_us.txt'), Owned, False) then
-    RaiseException('Cannot record com0com installation ownership.');
-end;
-
-function InstallDriver: Boolean;
-var
-  Code: Integer;
-  Owned: AnsiString;
-begin
-  Result := False;
-  { Ownership survives upgrades, but a pre-existing third-party driver is not ours. }
-  InstalledDriver := False;
-  if LoadStringFromFile(ExpandConstant('{app}\com0com_installed_by_us.txt'), Owned) then
-    InstalledDriver := Trim(String(Owned)) = '1';
-  SetupcPath := LocateSetupc;
-  if SetupcPath <> '' then
-  begin
-    RecordDriver;
-    Result := True;
-    exit;
-  end;
-  { Documented NSIS environment switches prevent default pairs and shortcuts. }
-  SetEnvironmentVariable('CNC_INSTALL_START_MENU_SHORTCUTS', 'NO');
-  SetEnvironmentVariable('CNC_INSTALL_CNCA0_CNCB0_PORTS', 'NO');
-  SetEnvironmentVariable('CNC_INSTALL_COMX_COMX_PORTS', 'NO');
-  if not Exec(ExpandConstant('{tmp}\com0com\Setup_com0com_v3.0.0.0_W7_x64_signed.exe'),
-      '/S /D=' + ExpandConstant('{autopf}\com0com'),
-      '', SW_HIDE, ewWaitUntilTerminated, Code) then exit;
-  if (Code <> 0) and (Code <> 3010) then exit;
-  SetupcPath := LocateSetupc;
-  if SetupcPath = '' then exit;
-  InstalledDriver := True;
-  RecordDriver;
-  Result := True;
-end;
-
 procedure WriteDefaults;
 var Auto, Board, Json: String;
 begin
   if WizardIsTaskSelected('autostart') then Auto := 'true' else Auto := 'false';
   Board := EffectiveBoardPort;
-  Json := '{"board":"' + Board + '","sys":"' + SysBridge + '","ai":"' + AiBridge +
-    '","autostart":' + Auto + '}' + #13#10;
+  Json := '{"board":"' + Board + '","host_mode":"tcp","sys_tcp_port":7781,"ai_tcp_port":7782' +
+    ',"autostart":' + Auto + '}' + #13#10;
   if not ForceDirectories(ExpandConstant('{commonappdata}\CenterMonitor')) then
     RaiseException('Cannot create CenterMonitor defaults directory.');
   if not SaveStringToFile(ExpandConstant('{commonappdata}\CenterMonitor\defaults.json'), Json, False) then
     RaiseException('Cannot write CenterMonitor defaults.');
+end;
+
+function ParseOwnedPair(Line: String; var Index: Integer; var A, B: String): Boolean;
+var Space: Integer;
+begin
+  Result := False;
+  Line := Trim(Line); Space := Pos(' ', Line);
+  if Space = 0 then exit;
+  Index := StrToIntDef(Copy(Line, 1, Space - 1), -1);
+  Line := Trim(Copy(Line, Space + 1, MaxInt)); Space := Pos(' ', Line);
+  if Space = 0 then exit;
+  A := Uppercase(Copy(Line, 1, Space - 1));
+  B := Uppercase(Trim(Copy(Line, Space + 1, MaxInt)));
+  Result := (Index >= 0) and ValidPort(A) and ValidPort(B);
+end;
+
+procedure CleanupCom0com;
+// Best effort (PHASE5 section 11.1): never raises, never stops the install or uninstall.
+var
+  Lines: TArrayOfString;
+  Stored: AnsiString;
+  I, Index, Code: Integer;
+  A, B, Output, Directory, Uninstaller, PairsFile, PathFile, OwnedFile: String;
+  Owned, Removed: Boolean;
+begin
+  PairsFile := ExpandConstant('{app}\com0com_pairs.txt');
+  PathFile := ExpandConstant('{app}\com0com_path.txt');
+  OwnedFile := ExpandConstant('{app}\com0com_installed_by_us.txt');
+  SetupcPath := '';
+  try
+    if LoadStringFromFile(PathFile, Stored) then SetupcPath := Trim(String(Stored));
+    if LoadStringsFromFile(PairsFile, Lines) then
+      for I := 0 to GetArrayLength(Lines) - 1 do
+        if ParseOwnedPair(Lines[I], Index, A, B) then
+        begin
+          Removed := False;
+          if FileExists(SetupcPath) then
+            if ReadPairs then
+            begin
+              // A pair that no longer matches is already gone.
+              Removed := not PairStillMatches(Index, A, B);
+              if not Removed then Removed := SetupCommand('remove ' + IntToStr(Index), Output);
+            end;
+          if not Removed then
+          begin
+            Log('Could not remove recorded com0com pair ' + IntToStr(Index));
+            CleanupNote := 'Could not remove an old com0com port pair; remove it in Device Manager if it shows an error.';
+          end;
+        end;
+    Owned := False;
+    if LoadStringFromFile(OwnedFile, Stored) then Owned := Trim(String(Stored)) = '1';
+    if Owned then
+    begin
+      Directory := ExtractFileDir(SetupcPath);
+      Uninstaller := AddBackslash(Directory) + 'uninstall.exe';
+      if (SetupcPath = '') or not FileExists(Uninstaller) then
+        CleanupNote := 'The old com0com driver was not found; remove com0com from Apps if it is still listed.'
+      else if not Exec(Uninstaller, '/S _?=' + Directory, Directory, SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+      begin
+        Log('com0com uninstaller failed: ' + IntToStr(Code));
+        CleanupNote := 'Removing the old com0com driver failed; remove com0com from Apps manually.';
+      end;
+    end;
+  except
+    Log('com0com cleanup error: ' + GetExceptionMessage);
+    CleanupNote := 'Removing old com0com components failed; remove com0com from Apps manually.';
+  end;
+  DeleteFile(PairsFile);
+  DeleteFile(PathFile);
+  DeleteFile(OwnedFile);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -421,17 +327,9 @@ var
   Code: Integer;
   FlashOK: Boolean;
 begin
-  { Files, including the NSIS installers, exist at ssPostInstall. }
+  // Runs after files are copied; old com0com records still sit in the app folder on upgrades.
   if CurStep <> ssPostInstall then exit;
-  DriverFailed := not InstallDriver;
-  if not DriverFailed then
-  begin
-    if not EnsurePair(20, SysHost, SysBridge) then DriverFailed := True;
-    if not EnsurePair(22, AiHost, AiBridge) then DriverFailed := True;
-  end;
-  if DriverFailed then
-    MsgBox('com0com installation or port creation failed (possibly HVCI/Secure Boot). ' +
-      'Install/configure com0com manually. The bridge will still be installed.', mbError, MB_OK);
+  CleanupCom0com;
   WriteDefaults;
   if WizardIsTaskSelected('flash') then
   begin
@@ -449,10 +347,10 @@ var
   RunBottom, RequiredBottom, ExtraHeight: Integer;
 begin
   if CurPageID <> wpFinished then exit;
-  Detail := 'Set SystemMonitor to ' + SysHost + ' and AIMonitor to ' + AiHost +
-    '. Bridge endpoints: ' + SysBridge + ' / ' + AiBridge + '. Board: ' + EffectiveBoardPort + '.';
-  if DriverFailed then Detail := Detail + #13#10 +
-    'com0com is not ready. Install/configure com0com manually before starting the bridge.';
+  Detail := 'SystemMonitor -> TCP 127.0.0.1:7781' + #13#10 + 'AIMonitor -> TCP 127.0.0.1:7782' + #13#10 +
+    'Board: ' + EffectiveBoardPort + #13#10 +
+    '(defaults - if you changed them in Settings, those are used)';
+  if CleanupNote <> '' then Detail := Detail + #13#10#13#10 + CleanupNote;
   WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 + Detail;
   RunBottom := WizardForm.RunList.Top + WizardForm.RunList.Height;
   WizardForm.FinishedLabel.AutoSize := False;
@@ -467,20 +365,6 @@ begin
     RunBottom := RequiredBottom;
   end;
   WizardForm.RunList.Height := RunBottom - WizardForm.RunList.Top;
-end;
-
-function ParseOwnedPair(Line: String; var Index: Integer; var A, B: String): Boolean;
-var Space: Integer;
-begin
-  Result := False;
-  Line := Trim(Line); Space := Pos(' ', Line);
-  if Space = 0 then exit;
-  Index := StrToIntDef(Copy(Line, 1, Space - 1), -1);
-  Line := Trim(Copy(Line, Space + 1, MaxInt)); Space := Pos(' ', Line);
-  if Space = 0 then exit;
-  A := Uppercase(Copy(Line, 1, Space - 1));
-  B := Uppercase(Trim(Copy(Line, Space + 1, MaxInt)));
-  Result := (Index >= 0) and ValidPort(A) and ValidPort(B);
 end;
 
 procedure RemoveAutostart;
@@ -498,45 +382,10 @@ begin
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
-var
-  Lines: TArrayOfString;
-  Stored: AnsiString;
-  I, Index: Integer;
-  A, B, Output: String;
-  Code: Integer;
-  DriverUninstaller, DriverDirectory: String;
 begin
   if CurUninstallStep <> usUninstall then exit;
   if not StopBridge then
     RaiseException('Firmware flashing is in progress or the bridge is busy. Close it after flashing finishes, then retry uninstall.');
   RemoveAutostart;
-  if LoadStringFromFile(ExpandConstant('{app}\com0com_path.txt'), Stored) then
-    SetupcPath := Trim(String(Stored));
-  if FileExists(SetupcPath) and
-     LoadStringsFromFile(ExpandConstant('{app}\com0com_pairs.txt'), Lines) then
-    for I := 0 to GetArrayLength(Lines) - 1 do
-      if ParseOwnedPair(Lines[I], Index, A, B) then
-        if ReadPairs then
-          if PairStillMatches(Index, A, B) then
-            if not SetupCommand('remove ' + IntToStr(Index), Output) then
-              Log('Could not remove recorded com0com pair ' + IntToStr(Index));
-  InstalledDriver := False;
-  if LoadStringFromFile(ExpandConstant('{app}\com0com_installed_by_us.txt'), Stored) then
-    InstalledDriver := Trim(String(Stored)) = '1';
-  { A failed list is not evidence of an empty installation. }
-  if InstalledDriver and FileExists(SetupcPath) then
-    if ReadPairs then
-      if GetArrayLength(Pairs) = 0 then
-      begin
-        DriverDirectory := ExtractFileDir(SetupcPath);
-        DriverUninstaller := AddBackslash(DriverDirectory) + 'uninstall.exe';
-        if FileExists(DriverUninstaller) then
-        begin
-          if not Exec(DriverUninstaller, '/S _?=' + DriverDirectory,
-              DriverDirectory, SW_HIDE, ewWaitUntilTerminated, Code) then
-            Log('Could not start the owned com0com uninstaller.')
-          else if Code <> 0 then
-            Log('Owned com0com uninstaller failed: ' + IntToStr(Code));
-        end;
-      end;
+  CleanupCom0com;
 end;

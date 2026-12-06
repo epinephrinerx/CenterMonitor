@@ -204,7 +204,7 @@ def running(world, tmp_path):
     started = []
 
     def _start(board="COM5", sys_="COM21", ai="COM23", interval=0.02, start=True):
-        cfg = make_cfg(tmp_path, board=board, sys=sys_, ai=ai)
+        cfg = make_cfg(tmp_path, board=board, sys=sys_, ai=ai, host_mode="serial")
         b = core.Bridge(cfg, port_factory=world.factory, reconnect_interval=interval)
         started.append(b)
         if start:

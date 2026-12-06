@@ -6,18 +6,18 @@ Build: `pio run -e cyd2usb -j 12` · Native tests: `pio test -e native -j 12`.
 
 Send synthetic data with `python tools/send_mock.py --port COM5 --source both`. The board uses GPL-3.0-or-later; see [LICENSE](LICENSE).
 
-## PC bridge (com0com)
+## PC bridge (local TCP)
 
-The board has one USB serial port, but SystemMonitor and AIMonitor both want it. `tools/bridge` shares it: each monitor talks to its own virtual COM port and the bridge forwards their lines to the board, then routes the board's replies back to the right app.
+The board has one USB serial port (or WiFi TCP), but SystemMonitor and AIMonitor both want it. `tools/bridge` shares it: each monitor connects to its own local TCP port and the bridge forwards their lines to the board, then routes the board's replies back to the right app. The protocol for the apps is in [docs/HOST_TCP_PROTOCOL.md](docs/HOST_TCP_PROTOCOL.md).
 
 ```
-SystemMonitor -> COM20 == com0com == COM21 -+
-                                            +-> bridge -> COM5 (CYD board)
-AIMonitor     -> COM22 == com0com == COM23 -+
+SystemMonitor -> TCP 127.0.0.1:7781 -+
+                                     +-> bridge -> COM5 (CYD board)
+AIMonitor     -> TCP 127.0.0.1:7782 -+
 ```
 
-1. Install [com0com](https://com0com.sourceforge.net/) (signed build) and create two pairs with its Setup tool: `COM20<->COM21` and `COM22<->COM23`.
-2. Point SystemMonitor at **COM20** and AIMonitor at **COM22**. The bridge opens the other ends: **COM21** (System) and **COM23** (AI). The board is **COM5**. All values can be changed in the Settings window (right-click the tray icon) and are saved to `%APPDATA%\CenterMonitor\bridge.json`.
+1. Point SystemMonitor at `127.0.0.1:7781` and AIMonitor at `127.0.0.1:7782` (plain TCP, loopback only). No virtual COM driver is needed.
+2. The board is **COM5** (or WiFi). Ports, the board and **Apps connect via** (`TCP` or the legacy `COM (com0com)` mode) can be changed in the Settings window (right-click the tray icon) and are saved to `%APPDATA%\CenterMonitor\bridge.json`.
 3. Install dependencies and run from the repo root (Python 3.11+):
 
 ```
@@ -26,12 +26,12 @@ python -m tools.bridge              # tray icon (use pythonw -m tools.bridge for
 python -m tools.bridge --no-tray    # console status every 10 s, Ctrl+C to quit
 ```
 
-`--board`, `--sys` and `--ai` override the saved ports for that run only. Tests: `python -m pytest tools/bridge/tests -q`. Real com0com pairs and a real board are not covered by the tests.
+`--board`, `--sys` and `--ai` override the saved ports for that run only; `--sys` and `--ai` apply to the serial host mode only. Tests: `python -m pytest tools/bridge/tests -q`. A real board is not covered by the tests.
 
 ## Windows installer
 
-Install Python 3.11+, PlatformIO, bridge dependencies (`pip install -r tools/bridge/requirements.txt`), and Inno Setup 6. Run `pwsh -File installer/build.ps1` using PowerShell 7 from the repository. It stops on errors and creates `installer/Output/CenterMonitor-Setup-<version>.exe`; the signed com0com archive is checked against the embedded SHA256 on every build.
+Install Python 3.11+, PlatformIO, bridge dependencies (`pip install -r tools/bridge/requirements.txt`), and Inno Setup 6. Run `pwsh -File installer/build.ps1` using PowerShell 7 from the repository. It stops on errors and creates `installer/Output/CenterMonitor-Setup-<version>.exe`.
 
-Run the installer as administrator, choose the physical board port, and select the optional firmware flash task. Close SystemMonitor/AIMonitor serial apps using that port first. The finish page reports the actual virtual ports to configure in each monitor; collisions can move them beyond COM20/COM22. If Windows blocks the com0com driver, setup continues and reports that manual driver installation is required.
+Run the installer as administrator, choose the physical board port, and select the optional firmware flash task. Close SystemMonitor/AIMonitor serial apps using that port first. The finish page reports the TCP endpoints for each monitor. Upgrading from 0.1.0 removes the old com0com pairs and, if the old installer installed it, com0com itself (best effort; failures are shown on the finish page).
 
-Right-click the tray icon for **Flash firmware…** or **Settings…** (including **Start with Windows**). Flash accepts the bundled firmware folder or a single application `.bin`; it does not erase NVS. A standalone `CenterMonitorBridge.exe --flash --port COM5` starts flashing and waits for you to close the result window. Uninstall removes only recorded virtual pairs whose names still match, removes startup registration and shared defaults, and preserves `%APPDATA%\CenterMonitor`. It removes com0com only if this installer installed it and no pairs remain.
+Right-click the tray icon for **Flash firmware…** or **Settings…** (including **Start with Windows**). Flash accepts the bundled firmware folder or a single application `.bin`; it does not erase NVS. A standalone `CenterMonitorBridge.exe --flash --port COM5` starts flashing and waits for you to close the result window. Uninstall removes startup registration and shared defaults, cleans any leftover com0com from 0.1.0, and preserves `%APPDATA%\CenterMonitor`.

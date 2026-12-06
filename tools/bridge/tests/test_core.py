@@ -80,7 +80,7 @@ def test_factory_called_without_arguments(tmp_path, world):
         return world.factory()
 
     from conftest import make_cfg
-    b = core.Bridge(make_cfg(tmp_path, board="COM5", sys="COM21", ai="COM23"),
+    b = core.Bridge(make_cfg(tmp_path, board="COM5", sys="COM21", ai="COM23", host_mode="serial"),
                     port_factory=factory, reconnect_interval=0.02)
     b.start()
     try:

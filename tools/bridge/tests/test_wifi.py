@@ -131,7 +131,7 @@ def test_send_cmd_false_after_stop_and_while_paused(world, running):
 
 
 def test_send_cmd_false_in_wifi_mode(world, tmp_path):
-    cfg = make_cfg(tmp_path, board_mode="wifi", board_host="127.0.0.1", board_tcp_port=1)
+    cfg = make_cfg(tmp_path, board_mode="wifi", board_host="127.0.0.1", board_tcp_port=1, host_mode="serial")
     b = core.Bridge(cfg, port_factory=world.factory, reconnect_interval=0.05)
     b.start()
     try:
@@ -265,7 +265,7 @@ def wifi_bridge(world, tmp_path, server):
 
     def _make(**kw):
         cfg = make_cfg(tmp_path, board_mode="wifi", board_host="127.0.0.1",
-                       board_tcp_port=server.port, **kw)
+                       board_tcp_port=server.port, **{"host_mode": "serial", **kw})
         b = core.Bridge(cfg, port_factory=world.factory, reconnect_interval=0.05)
         made.append(b)
         return b
@@ -337,7 +337,7 @@ def test_tcp_server_close_triggers_reconnect(server, wifi_bridge):
 
 def test_tcp_board_down_then_comes_up(world, tmp_path):
     s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()   # free, closed port
-    cfg = make_cfg(tmp_path, board_mode="wifi", board_host="127.0.0.1", board_tcp_port=port)
+    cfg = make_cfg(tmp_path, board_mode="wifi", board_host="127.0.0.1", board_tcp_port=port, host_mode="serial")
     b = core.Bridge(cfg, port_factory=world.factory, reconnect_interval=0.05)
     b.start()
     try:
@@ -354,7 +354,7 @@ def test_tcp_board_down_then_comes_up(world, tmp_path):
 
 
 def test_tcp_unresolvable_host_fails_cleanly_and_stop_is_prompt(world, tmp_path):
-    cfg = make_cfg(tmp_path, board_mode="wifi", board_host="no-such-host.invalid", board_tcp_port=7777)
+    cfg = make_cfg(tmp_path, board_mode="wifi", board_host="no-such-host.invalid", board_tcp_port=7777, host_mode="serial")
     b = core.Bridge(cfg, port_factory=world.factory, reconnect_interval=0.05)
     b.start()
     try:
@@ -398,7 +398,7 @@ def test_tcp_connect_timeout_is_deterministic(world, tmp_path, monkeypatch):
     proxy = Proxy(socket=Blackhole,
                   getaddrinfo=lambda host, port, **k: [(real.AF_INET, real.SOCK_STREAM, 6, "", ("192.0.2.1", port))])
     monkeypatch.setattr(core, "socket", proxy)
-    cfg = make_cfg(tmp_path, board_mode="wifi", board_host="board.test", board_tcp_port=7777)
+    cfg = make_cfg(tmp_path, board_mode="wifi", board_host="board.test", board_tcp_port=7777, host_mode="serial")
     b = core.Bridge(cfg, port_factory=world.factory, reconnect_interval=0.05)
     t0 = time.monotonic()
     b.start()

@@ -148,7 +148,7 @@ def test_pause_timeout_raises_and_bridge_not_stuck_paused(world, tmp_path):
                 return                               # close never completes
             super().close()
 
-    b = core.Bridge(make_cfg(tmp_path, board="COM5", sys="COM21", ai="COM23"),
+    b = core.Bridge(make_cfg(tmp_path, board="COM5", sys="COM21", ai="COM23", host_mode="serial"),
                     port_factory=lambda: StickyPort(world.devices, world.created),
                     reconnect_interval=0.02)
     b.start()

@@ -13,6 +13,9 @@ from serial.tools import list_ports
 from . import autostart
 
 
+HOST_MODES = ("TCP (recommended)", "COM (com0com)")
+
+
 class SettingsWindow:
     def __init__(self, initial, on_save, bridge=None):
         """initial: dict or a zero-argument callable returning the current config."""
@@ -196,6 +199,23 @@ class SettingsWindow:
 
         mode.bind("<<ComboboxSelected>>", update_wifi_actions)
 
+        ttk.Label(root, text="Apps connect via").grid(row=7, column=0, padx=10, pady=6, sticky="w")
+        hostrow2 = ttk.Frame(root); hostrow2.grid(row=7, column=1, sticky="w", padx=10, pady=6)
+        host_mode = ttk.Combobox(hostrow2, width=16, values=HOST_MODES, state="readonly"); host_mode.pack(side="left")
+        host_mode.set(HOST_MODES[1] if initial.get("host_mode", "tcp") == "serial" else HOST_MODES[0])
+        ttk.Label(hostrow2, text="System port").pack(side="left", padx=(8, 2))
+        sys_port = ttk.Entry(hostrow2, width=6); sys_port.pack(side="left"); sys_port.insert(0, str(initial.get("sys_tcp_port", 7781)))
+        ttk.Label(hostrow2, text="AI port").pack(side="left", padx=(8, 2))
+        ai_port = ttk.Entry(hostrow2, width=6); ai_port.pack(side="left"); ai_port.insert(0, str(initial.get("ai_tcp_port", 7782)))
+
+        def update_host_mode(*_):
+            tcp = host_mode.get() == HOST_MODES[0]
+            for key in ("sys", "ai"): fields[key].configure(state="disabled" if tcp else "normal")
+            for entry in (sys_port, ai_port): entry.configure(state="normal" if tcp else "disabled")
+
+        host_mode.bind("<<ComboboxSelected>>", update_host_mode)
+        update_host_mode()
+
         auto_value = tk.BooleanVar(master=root, value=autostart.is_enabled() if getattr(sys, "frozen", False)
                                    else bool(initial.get("autostart", True)))
         ttk.Checkbutton(root, text="Start with Windows", variable=auto_value).grid(
@@ -223,7 +243,17 @@ class SettingsWindow:
             if not values["board"]:
                 error.set("Board port cannot be blank.")
                 return
-            used = [values[k].casefold() for k in ("board", "sys", "ai") if values[k]]
+            values["host_mode"] = "tcp" if host_mode.get() == HOST_MODES[0] else "serial"
+            try:
+                values["sys_tcp_port"], values["ai_tcp_port"] = int(sys_port.get()), int(ai_port.get())
+            except ValueError:
+                error.set("System and AI TCP ports must be integers from 1 to 65535."); return
+            if not all(1 <= values[k] <= 65535 for k in ("sys_tcp_port", "ai_tcp_port")):
+                error.set("System and AI TCP ports must be integers from 1 to 65535."); return
+            if values["host_mode"] == "tcp" and values["sys_tcp_port"] == values["ai_tcp_port"]:
+                error.set("System and AI TCP ports must be different."); return
+            names = ("board",) if values["host_mode"] == "tcp" else ("board", "sys", "ai")
+            used = [values[k].casefold() for k in names if values[k]]
             if len(used) != len(set(used)):
                 error.set("Each configured port must be different.")
                 return

@@ -94,12 +94,7 @@ if ($missingTools.Count) {
 }
 $jobs = [Math]::Max(1, [Math]::Floor([Environment]::ProcessorCount * 3 / 4))
 $fw = Join-Path $repo 'dist\firmware'
-$vendor = Join-Path $PSScriptRoot 'vendor'
-$zip = Join-Path $vendor 'com0com-3.0.0.0-i386-and-x64-signed.zip'
-# SHA256 published on the SourceForge download page for this exact signed archive.
-$Com0comZipSha256 = '6e5d4359865277430d4ae88c73fb7e648a0ed8e81aea5002478179cfcb0bb0e1'
-if ($Com0comZipSha256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'Set $Com0comZipSha256 to the verified com0com archive SHA256.' }
-New-Item -ItemType Directory -Force -Path $fw, $vendor | Out-Null
+New-Item -ItemType Directory -Force -Path $fw | Out-Null
 
 Invoke-Step 'PlatformIO firmware build' {
     Push-Location $repo
@@ -128,25 +123,6 @@ Invoke-Step 'PyInstaller bridge bundle' {
             '--workpath', 'installer/build', 'installer/bridge_entry.py'
         )
     } finally { Pop-Location }
-}
-Invoke-Step 'Download and verify com0com' {
-    if (-not (Test-Path -LiteralPath $zip)) {
-        $downloadPath = Join-Path $vendor ('com0com-' + [Guid]::NewGuid().ToString('N') + '.download')
-        try {
-            Invoke-WebRequest -Uri 'https://downloads.sourceforge.net/project/com0com/com0com/3.0.0.0/com0com-3.0.0.0-i386-and-x64-signed.zip' -UserAgent 'Wget/1.21' -OutFile $downloadPath
-            if ((Get-FileHash -LiteralPath $downloadPath -Algorithm SHA256).Hash -ne $Com0comZipSha256) {
-                throw 'Downloaded com0com SHA256 mismatch'
-            }
-            Move-Item -LiteralPath $downloadPath -Destination $zip -Force
-        } finally {
-            if (Test-Path -LiteralPath $downloadPath) { Remove-Item -LiteralPath $downloadPath -Force }
-        }
-    }
-    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $Com0comZipSha256) {
-        Remove-Item -LiteralPath $zip -Force
-        throw 'Cached com0com SHA256 mismatch; invalid archive removed'
-    }
-    Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $vendor 'com0com-extracted') -Force
 }
 Invoke-Step 'Inno Setup compile' {
     Push-Location $repo

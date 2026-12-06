@@ -15,14 +15,26 @@ def _icon_image(color):
     return image
 
 
+def _tcp_state(side):
+    if side.get("error"):
+        return "port in use" if "in use" in side["error"] else "error"
+    if side.get("connected") is False:
+        return "stopped"
+    return "connected" if side.get("client") else "waiting"
+
+
 def _side_text(name, side, now):
     label = "System" if name == "sys" else "AI"
+    if side.get("mode") == "tcp":
+        return f"{label}: TCP {side['port']} {_tcp_state(side)}"
     if not side["port"]:
         return f"{label}: off"
     return f"{label}: active" if is_active(side, now) else f"{label}: idle"
 
 
 def _menu_row(label, side):
+    if side.get("mode") == "tcp":
+        return f"{label} TCP {side['port']}: {_tcp_state(side)}"
     if not side["port"]:
         return f"{label} —: off"
     if side["last_rx"] is None:
@@ -86,8 +98,8 @@ def run_tray(bridge, open_settings, quit_callback, open_flash=None):
                      else bridge.config.get("board", "COM5"))
             tip = (f"CenterMonitor bridge — Board: {board} "
                    f"{'ok' if status['board_connected'] else 'down'} · "
-                   f"System: {_side_text('sys', status['sys'], now).split(': ', 1)[1]} · "
-                   f"AI: {_side_text('ai', status['ai'], now).split(': ', 1)[1]}")
+                   f"{_side_text('sys', status['sys'], now)} · "
+                   f"{_side_text('ai', status['ai'], now)}")
             icon.title = tip[:127]
             rows = (board_row(None), sys_row(None), ai_row(None))
             if rows != last_rows[0]:

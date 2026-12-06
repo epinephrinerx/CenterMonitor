@@ -3,7 +3,8 @@ import os
 from pathlib import Path
 
 DEFAULTS = {"board": "COM5", "sys": "COM21", "ai": "COM23", "autostart": True,
-            "board_mode": "usb", "board_host": "centermonitor.local", "board_tcp_port": 7777}
+            "board_mode": "usb", "board_host": "centermonitor.local", "board_tcp_port": 7777,
+            "host_mode": "tcp", "sys_tcp_port": 7781, "ai_tcp_port": 7782}
 
 
 def _default_path():
@@ -43,6 +44,22 @@ def load(path=None, defaults_path=None):
     return result
 
 
+def _valid_port(value):
+    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 65535
+
+
+def _fix_host(data):
+    """Normalise host_mode and the sys/ai TCP ports (PHASE5 §2, §11.7)."""
+    if data.get("host_mode") not in ("tcp", "serial"):
+        data["host_mode"] = "tcp"
+    for key in ("sys_tcp_port", "ai_tcp_port"):
+        if not _valid_port(data.get(key)):
+            data[key] = DEFAULTS[key]
+    if data["sys_tcp_port"] == data["ai_tcp_port"]:
+        data["sys_tcp_port"], data["ai_tcp_port"] = DEFAULTS["sys_tcp_port"], DEFAULTS["ai_tcp_port"]
+    return data
+
+
 def _merge(result, data):
     merged = dict(result)
     for key in ("board", "sys", "ai"):
@@ -57,7 +74,10 @@ def _merge(result, data):
     port = data.get("board_tcp_port")
     if isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535:
         merged["board_tcp_port"] = port
-    return merged
+    for key in ("host_mode", "sys_tcp_port", "ai_tcp_port"):
+        if key in data:
+            merged[key] = data[key]
+    return _fix_host(merged)
 
 
 def save(cfg, path=None):
@@ -68,6 +88,7 @@ def save(cfg, path=None):
     data["board_host"] = data["board_host"] if isinstance(data["board_host"], str) else "centermonitor.local"
     if not isinstance(data["board_tcp_port"], int) or isinstance(data["board_tcp_port"], bool) or not 1 <= data["board_tcp_port"] <= 65535:
         data["board_tcp_port"] = 7777
+    _fix_host(data)
     target.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
     tmp = target.with_name(target.name + ".tmp")
