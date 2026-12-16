@@ -61,7 +61,6 @@ class FlashWindow:
                 root.destroy()
             return
         root.title("Flash CenterMonitor firmware")
-        root.geometry("560x430")
         state = {"running": False, "close_when_done": False}
         events = queue.Queue()
         port_value = tk.StringVar(master=root, value=port or current.get("board", "COM5"))
@@ -91,9 +90,10 @@ class FlashWindow:
         browse_button.pack(side="left", padx=5)
         ttk.Label(root, text="Close SystemMonitor/AIMonitor serial apps using the board port",
                   wraplength=520).pack(fill="x", padx=10, pady=4)
-        log = tk.Text(root, height=13, state="disabled")
+        # Reserve two rows for a full line plus theme padding. Only the log takes extra height.
+        log = tk.Text(root, width=1, height=2, state="disabled")
         log.pack(fill="both", expand=True, padx=10, pady=8)
-        ttk.Label(root, textvariable=result).pack(anchor="w", padx=10)
+        ttk.Label(root, textvariable=result, width=1).pack(fill="x", padx=10)
         actions = ttk.Frame(root)
         actions.pack(fill="x", padx=10, pady=8)
         flash_button = ttk.Button(actions, text="Flash")
@@ -131,7 +131,9 @@ class FlashWindow:
             self.result = bool(ok)
             for control in controls:
                 control.configure(state="normal")
-            result.set("✓ Flash succeeded" if ok else f"✗ Flash failed{': ' + error if error else ''}")
+            # Keep the status on one line. The log contains the full error.
+            detail = " ".join(error.splitlines()) if error else ""
+            result.set("✓ Flash succeeded" if ok else f"✗ Flash failed{': ' + detail if detail else ''}")
             if state["close_when_done"]:
                 root.destroy()
 
@@ -190,6 +192,11 @@ class FlashWindow:
 
         flash_button.configure(command=start)
         ttk.Button(actions, text="Close", command=close).pack(side="left")
+        root.update_idletasks()
+        min_width = max(560, actions.winfo_reqwidth() + 20, path_row.winfo_reqwidth() + 20)
+        min_height = root.winfo_reqheight()
+        root.minsize(min_width, min_height)
+        root.geometry(f"{min_width}x{max(430, min_height + 100)}")
         root.protocol("WM_DELETE_WINDOW", close)
         refresh()
         poll_events()
