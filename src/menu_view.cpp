@@ -1,6 +1,7 @@
 #include "menu_view.h"
 
 #include <TFT_eSPI.h>
+#include <math.h>
 
 #include "app_icons.h"
 #include "controls.h"
@@ -47,14 +48,31 @@ void drawIcon(int x, int y, const uint16_t* icon, bool dim) {
   tft.setSwapBytes(swap);
 }
 
+// Rotate arrow: an almost-full arc with a clockwise arrowhead (same geometry as
+// drawRotateIcon on the SYS/AI pages, drawn straight to the screen).
+void drawRotateIcon(int cx, int cy, uint16_t color, uint16_t bg) {
+  constexpr int r = 7;
+  constexpr uint32_t END_ANGLE = 320;  // TFT_eSPI: 0° = 6 o'clock, clockwise
+  tft.drawSmoothArc(cx, cy, r, r - 2, 40, END_ANGLE, color, bg, false);
+
+  const float a = static_cast<float>(END_ANGLE) * DEG_TO_RAD;
+  const int tipX = cx - static_cast<int>(lroundf(r * sinf(a))) + 1;
+  const int tipY = cy + static_cast<int>(lroundf(r * cosf(a)));
+  const int dx = static_cast<int>(lroundf(-cosf(a) * 4.0f));
+  const int dy = static_cast<int>(lroundf(-sinf(a) * 4.0f));
+  const int nx = -dy;
+  const int ny = dx;
+  tft.fillTriangle(tipX + dx, tipY + dy, tipX + nx, tipY + ny, tipX - nx,
+                   tipY - ny, color);
+}
+
 void drawRotate() {
   const int x = rotateBtnX(tft.width());
   const int cx = x + BTN_W / 2, cy = HEADER_H / 2;
+  constexpr uint16_t track = 0x298A;  // rgb(0x2a3050), C_TRACK on the SYS page
+  tft.fillRoundRect(x, BTN_Y, BTN_W, BTN_H, 4, track);
   tft.drawRoundRect(x, BTN_Y, BTN_W, BTN_H, 4, TFT_DARKGREY);
-  tft.setTextDatum(MC_DATUM);
-  tft.drawCircle(cx, cy, 6, TFT_WHITE);
-  tft.fillRect(cx + 1, cy - 7, 7, 7, TFT_BLACK);
-  tft.fillTriangle(cx + 1, cy - 7, cx + 7, cy - 7, cx + 5, cy - 1, TFT_WHITE);
+  drawRotateIcon(cx, cy, TFT_WHITE, track);
 }
 
 void drawWifi() {
