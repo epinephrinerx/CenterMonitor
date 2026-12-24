@@ -420,3 +420,38 @@
 **รับรอง (2026-12-24):** ผู้ใช้เลือก "รับรอง" จากการทวน ขอบเขต "เฉพาะหน้าเมนู"
 
 **ผลการทำ (2026-12-24):** Writing Owner 3 (Sonnet 5.5) แก้ `drawRotate()` ใน `src/menu_view.cpp` · Reviewer1 (Fable 5.2) รีวิวแบบอ่านโค้ด ไม่พบข้อบกพร่อง · เปลี่ยนพื้นปุ่มจาก `0x2104` (อาจกลืนกับพื้นดำ) เป็น `0x298A` = rgb(0x2a3050) โทนเดียวกับหน้า SYS ตามที่ผู้ใช้สั่ง "แก้ได้เลยครับ" · ยังไม่ได้ build/flash เพราะเครื่องนี้ไม่มี PlatformIO — เกณฑ์ทั้ง 4 ข้อยังต้องตรวจบนบอร์ด
+
+---
+
+## R-CM-010 · ไอคอน Start Menu ไม่มีโฟลเดอร์
+
+| | |
+|---|---|
+| สถานะ | 🧪 รอตรวจรับ — แก้ `installer/CenterMonitor.iss` แล้ว compile ผ่าน |
+| วันที่ | 2026-12-24 |
+| แตะส่วนไหน | `installer/CenterMonitor.iss` (`[Setup]`, `[Icons]`, `[InstallDelete]`) |
+| เกี่ยวกับ | [[R-CM-004]] ตัวติดตั้ง Windows |
+
+**คุณระบุ:**
+> สร้าง icon ใน start menu โดยไม่ต้องสร้าง folder ครับ
+
+**ผมเข้าใจว่า:**
+- shortcut "CenterMonitor Bridge" อยู่ชั้นบนสุดของ All apps (`{autoprograms}`, ทุกผู้ใช้) ไม่มีโฟลเดอร์
+- ปิดหน้าเลือกโฟลเดอร์ Start Menu ใน wizard
+- ตัด shortcut "Uninstall" ออก — ถอนได้จาก Settings → Apps เหมือนเดิม
+- ติดตั้งทับรุ่นเก่า → ลบ shortcut และโฟลเดอร์ `CenterMonitor` เดิมใน Start Menu
+
+**ไม่รวม:**
+- ไม่เพิ่มไอคอน Desktop · ไม่ pin Start/Taskbar
+- ไม่เปลี่ยนชื่อโปรแกรมหรือที่ติดตั้ง
+- ไม่ออก release ใหม่จนกว่าจะสั่ง
+
+**ตรวจรับเมื่อ:**
+- [x] `installer/build.ps1` ผ่าน (2026-12-24: compile `.iss` ด้วย ISCC ของ build ผ่าน ไม่มี warning — ใช้ dist เดิม ไม่ได้รัน build.ps1 ทั้งชุดใหม่)
+- [ ] ติดตั้งใหม่ → All apps มี "CenterMonitor Bridge" ชั้นบนสุด ไม่มีโฟลเดอร์ กดแล้วเปิด bridge ได้
+- [ ] ติดตั้งทับ 0.3.0 → โฟลเดอร์ `CenterMonitor` เดิมหายและไม่มีไอคอนซ้ำ
+- [ ] Uninstall → ไอคอนหายด้วย
+
+**รับรอง (2026-12-24):** ผู้ใช้เลือก "รับรอง" จากการทวน
+
+**ผลการทำ (2026-12-24):** Writing Owner 3 (Sonnet 5.5) แก้ `.iss`: `DisableProgramGroupPage=yes` แทน `DefaultGroupName` · shortcut เดียวที่ `{autoprograms}\CenterMonitor Bridge` · ตัด Uninstall shortcut · `[InstallDelete]` ลบ 2 shortcut เดิมและโฟลเดอร์ `{autoprograms}\CenterMonitor` เมื่อว่าง · ข้อจำกัด: ถ้าผู้ใช้เคยตั้งชื่อโฟลเดอร์ Start Menu เองตอนติดตั้งรุ่นเก่า โฟลเดอร์นั้นไม่ถูกลบ

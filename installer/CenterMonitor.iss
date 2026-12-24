@@ -1,12 +1,12 @@
 #ifndef AppVersion
-#define AppVersion "0.3.0"
+#define AppVersion "0.3.1"
 #endif
 [Setup]
 AppId={{9A11A44C-6E6E-47D6-BA40-004C3A7E0040}
 AppName=CenterMonitor Bridge
 AppVersion={#AppVersion}
 DefaultDirName={autopf}\CenterMonitor
-DefaultGroupName=CenterMonitor
+DisableProgramGroupPage=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -23,9 +23,14 @@ Name: "flash"; Description: "Flash firmware to the board now"; Flags: unchecked
 [Files]
 Source: "..\dist\CenterMonitorBridge\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[InstallDelete]
+; 0.3.0 and older put the shortcuts in a Start Menu folder.
+Type: files; Name: "{autoprograms}\CenterMonitor\CenterMonitor Bridge.lnk"
+Type: files; Name: "{autoprograms}\CenterMonitor\Uninstall.lnk"
+Type: dirifempty; Name: "{autoprograms}\CenterMonitor"
+
 [Icons]
-Name: "{group}\CenterMonitor Bridge"; Filename: "{app}\CenterMonitorBridge.exe"
-Name: "{group}\Uninstall"; Filename: "{uninstallexe}"
+Name: "{autoprograms}\CenterMonitor Bridge"; Filename: "{app}\CenterMonitorBridge.exe"
 
 [Run]
 Filename: "{app}\CenterMonitorBridge.exe"; Parameters: "--set-autostart on"; Flags: runasoriginaluser waituntilterminated; Tasks: autostart
