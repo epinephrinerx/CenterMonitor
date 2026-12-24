@@ -7,9 +7,11 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from pathlib import Path
 
+import serial
 from serial.tools import list_ports
 
 from . import flash
+from .detect import find_board
 
 
 def _flash_marker():
@@ -61,11 +63,28 @@ class FlashWindow:
                 root.destroy()
             return
         root.title("Flash CenterMonitor firmware")
-        state = {"running": False, "close_when_done": False}
+        state = {"running": False, "scanning": False, "close_when_done": False}
         events = queue.Queue()
-        port_value = tk.StringVar(master=root, value=port or current.get("board", "COM5"))
+        scan_cancel = threading.Event()
+        is_auto_cfg = str(current.get("board", "")).strip().casefold() == "auto"
+        port_arg_auto = port is not None and str(port).strip().casefold() == "auto"
+        need_scan = self.bridge is None and (port_arg_auto or (port is None and is_auto_cfg))
+        if port is not None and not port_arg_auto:
+            initial_port = port
+            initial_result = "Ready"
+        elif need_scan:
+            initial_port = ""
+            initial_result = "Searching for board…"
+        elif is_auto_cfg:
+            detected = self.bridge.status().get("board_port") if self.bridge else None
+            initial_port = detected or ""
+            initial_result = "Ready" if detected else "Board not detected — choose a port"
+        else:
+            initial_port = current.get("board", "COM5")
+            initial_result = "Ready"
+        port_value = tk.StringVar(master=root, value=initial_port)
         firmware_value = tk.StringVar(master=root, value=str(firmware or self.firmware_dir))
-        result = tk.StringVar(master=root, value="Ready")
+        result = tk.StringVar(master=root, value=initial_result)
         ttk.Label(root, text="Board port").pack(anchor="w", padx=10, pady=(10, 0))
         ports = ttk.Combobox(root, textvariable=port_value, width=58)
         ports.pack(fill="x", padx=10)
@@ -117,6 +136,20 @@ class FlashWindow:
                     action, value = events.get_nowait()
                     if action == "line":
                         append(value)
+                    elif action == "scan_done":
+                        state["scanning"] = False
+                        for control in (ports, refresh_button, flash_button):
+                            control.configure(state="normal")
+                        device, auto_start = value
+                        if device:
+                            append(f"Detected board on {device}")
+                            port_value.set(device)
+                            if auto_start:
+                                start(automatic=True)
+                            else:
+                                result.set("Ready")
+                        else:
+                            result.set("Board not detected — choose a port")
                     else:
                         finish(value[0], value[1])
                         if state["close_when_done"]:
@@ -144,9 +177,11 @@ class FlashWindow:
             marker = None
             try:
                 marker = _flash_marker()
-                if self.bridge and selected_port.casefold() == str(self.bridge.config.get("board", "")).casefold():
-                    paused = True
-                    self.bridge.pause_board(selected_port)
+                if self.bridge and (
+                    str(self.bridge.config.get("board", "")).strip().casefold() == "auto" or
+                    selected_port.casefold() == str(self.bridge.config.get("board", "")).casefold()
+                ):
+                    paused = self.bridge.pause_board(selected_port)
                 manifest = flash.load_manifest(selected_path)
                 args = flash.esptool_args(manifest, Path(selected_path) if Path(selected_path).is_dir()
                                           else Path(selected_path).parent, selected_port)
@@ -188,7 +223,25 @@ class FlashWindow:
                         "Close after the current flash finishes? The board will be resumed first.", parent=root):
                     state["close_when_done"] = True
                 return
+            scan_cancel.set()
             root.destroy()
+
+        def scan_worker():
+            device = None
+            try:
+                exclude = ((current.get("sys", "") or "", current.get("ai", "") or "")
+                           if current.get("host_mode") == "serial" else ())
+                found = find_board(list_ports.comports(), serial.Serial, exclude=exclude, cancel=scan_cancel)
+                if found is not None:
+                    device, handle, _ = found
+                    try:
+                        handle.close()
+                    except Exception:
+                        pass
+            except Exception:
+                device = None
+            if not scan_cancel.is_set():
+                events.put(("scan_done", (device, port_arg_auto)))
 
         flash_button.configure(command=start)
         ttk.Button(actions, text="Close", command=close).pack(side="left")
@@ -200,6 +253,11 @@ class FlashWindow:
         root.protocol("WM_DELETE_WINDOW", close)
         refresh()
         poll_events()
-        if port:
+        if need_scan:
+            state["scanning"] = True
+            for control in (ports, refresh_button, flash_button):
+                control.configure(state="disabled")
+            threading.Thread(target=scan_worker, name="FlashDetect", daemon=True).start()
+        elif port:
             root.after(150, lambda: start(automatic=True))
         root.mainloop()

@@ -279,7 +279,8 @@ def test_tcp_connects_and_status_connected(world, server, wifi_bridge):
     b = wifi_bridge()
     b.start()
     assert wait_for(lambda: b.status()["board_connected"], 3)
-    assert server.accepts == 1
+    # The server thread counts the accept after the client already sees the handshake.
+    assert wait_for(lambda: server.accepts == 1, 3)
     assert world.dev("COM5").open_count == 0      # serial board untouched
 
 
@@ -488,7 +489,7 @@ def test_config_wifi_defaults(tmp_path):
     assert get(c, "board_mode") == "usb"
     assert get(c, "board_host") == "centermonitor.local"
     assert get(c, "board_tcp_port") == 7777
-    assert get(c, "board") == "COM5" and get(c, "autostart") is True
+    assert get(c, "board") == "auto" and get(c, "autostart") is True  # PHASE6 §2: default board is auto
 
 
 def test_config_old_file_without_wifi_keys_gets_defaults(tmp_path):

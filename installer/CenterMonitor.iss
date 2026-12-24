@@ -69,15 +69,22 @@ begin
   Result := StrToIntDef(Copy(Value, 4, MaxInt), 0) > 0;
 end;
 
+function IsAutoSelection(Value: String): Boolean;
+var S: String;
+begin
+  S := Uppercase(Trim(Value));
+  Result := (S = '') or (S = 'AUTO') or (S = 'AUTO (DETECT)');
+end;
+
 function BoardPort: String;
 begin
-  Result := Uppercase(Trim(BoardBox.Text));
+  if IsAutoSelection(BoardBox.Text) then Result := 'auto'
+  else Result := Uppercase(Trim(BoardBox.Text));
 end;
 
 function EffectiveBoardPort: String;
 begin
   Result := BoardPort;
-  if Result = '' then Result := 'COM5';
 end;
 
 function StopBridge: Boolean;
@@ -107,34 +114,33 @@ var
   Warning: TNewStaticText;
 begin
   BoardPage := CreateCustomPage(wpSelectTasks, 'Board serial port',
-    'Select the USB board port or type its COM name.');
+    'Select Auto (detect), pick a USB board port, or type its COM name.');
   Warning := TNewStaticText.Create(BoardPage);
   Warning.Parent := BoardPage.Surface;
-  Warning.Caption := 'Close SystemMonitor/AIMonitor serial apps using the board port before flashing.';
+  Warning.Caption := 'Auto finds the CenterMonitor board by itself. Close SystemMonitor/AIMonitor serial apps using the board port before flashing.';
   Warning.WordWrap := True;
   Warning.SetBounds(0, 0, BoardPage.SurfaceWidth, ScaleY(45));
   BoardBox := TNewComboBox.Create(BoardPage);
   BoardBox.Parent := BoardPage.Surface;
   BoardBox.Style := csDropDown;
   BoardBox.SetBounds(0, ScaleY(55), BoardPage.SurfaceWidth, ScaleY(24));
+  BoardBox.Items.Add('Auto (detect)');
   if RegGetValueNames(HKLM, 'HARDWARE\DEVICEMAP\SERIALCOMM', Names) then
     for I := 0 to GetArrayLength(Names) - 1 do
       if Pos('COM0COM', Uppercase(Names[I])) = 0 then
         if RegQueryStringValue(HKLM, 'HARDWARE\DEVICEMAP\SERIALCOMM', Names[I], Port) then
           if ValidPort(Port) and (BoardBox.Items.IndexOf(Uppercase(Port)) < 0) then
             BoardBox.Items.Add(Uppercase(Port));
-  if BoardBox.Items.Count > 0 then BoardBox.ItemIndex := 0
-  else BoardBox.Text := 'COM5';
+  BoardBox.ItemIndex := 0;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
   if CurPageID = BoardPage.ID then
-    if (WizardIsTaskSelected('flash') and (BoardPort = '')) or
-       ((BoardPort <> '') and not ValidPort(BoardPort)) then
+    if (not IsAutoSelection(BoardBox.Text)) and (not ValidPort(BoardBox.Text)) then
     begin
-      MsgBox('Enter a board COM port such as COM5 before continuing.', mbError, MB_OK);
+      MsgBox('Choose Auto (detect) or enter a board COM port such as COM5 before continuing.', mbError, MB_OK);
       Result := False;
     end;
 end;
@@ -343,12 +349,13 @@ end;
 
 procedure CurPageChanged(CurPageID: Integer);
 var
-  Detail: String;
+  Detail, BoardDisplay: String;
   RunBottom, RequiredBottom, ExtraHeight: Integer;
 begin
   if CurPageID <> wpFinished then exit;
+  if EffectiveBoardPort = 'auto' then BoardDisplay := 'Auto' else BoardDisplay := EffectiveBoardPort;
   Detail := 'SystemMonitor -> TCP 127.0.0.1:7781' + #13#10 + 'AIMonitor -> TCP 127.0.0.1:7782' + #13#10 +
-    'Board: ' + EffectiveBoardPort + #13#10 +
+    'Board: ' + BoardDisplay + #13#10 +
     '(defaults - if you changed them in Settings, those are used)';
   if CleanupNote <> '' then Detail := Detail + #13#10#13#10 + CleanupNote;
   WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 + Detail;

@@ -10,7 +10,7 @@ from conftest import get
 
 def test_defaults_when_file_missing(tmp_path):
     c = config.load(tmp_path / "missing" / "bridge.json")
-    assert get(c, "board") == "COM5"
+    assert get(c, "board") == "auto"  # PHASE6 §2: default board is auto
     assert get(c, "sys") == "COM21"
     assert get(c, "ai") == "COM23"
     assert get(c, "autostart") is True
@@ -26,7 +26,7 @@ def test_corrupt_file_gives_defaults_and_is_not_deleted(tmp_path):
     p = tmp_path / "bridge.json"
     p.write_bytes(b'{"board": "COM9", oops not json')
     c = config.load(p)
-    assert (get(c, "board"), get(c, "sys"), get(c, "ai"), get(c, "autostart")) == ("COM5", "COM21", "COM23", True)
+    assert (get(c, "board"), get(c, "sys"), get(c, "ai"), get(c, "autostart")) == ("auto", "COM21", "COM23", True)  # PHASE6 §2: default board is auto
     assert p.exists()
     assert p.read_bytes() == b'{"board": "COM9", oops not json'
 
@@ -36,7 +36,7 @@ def test_binary_garbage_and_empty_file_give_defaults(tmp_path):
         p = tmp_path / f"b{i}.json"
         p.write_bytes(blob)
         c = config.load(p)
-        assert get(c, "board") == "COM5" and get(c, "autostart") is True
+        assert get(c, "board") == "auto" and get(c, "autostart") is True  # PHASE6 §2: default board is auto
         assert p.exists()
 
 
@@ -61,7 +61,7 @@ def test_saved_file_format(tmp_path):
     p = tmp_path / "bridge.json"
     config.save(config.load(p), p)
     data = json.loads(p.read_text(encoding="utf-8"))
-    assert data == {"board": "COM5", "sys": "COM21", "ai": "COM23", "autostart": True,
+    assert data == {"board": "auto", "sys": "COM21", "ai": "COM23", "autostart": True,  # PHASE6 §2: default board is auto
                     "board_mode": "usb", "board_host": "centermonitor.local", "board_tcp_port": 7777,
                     "host_mode": "tcp", "sys_tcp_port": 7781, "ai_tcp_port": 7782}
 
@@ -76,7 +76,7 @@ def test_save_overwrites_corrupt_file(tmp_path):
     p = tmp_path / "bridge.json"
     p.write_text("not json at all")
     config.save(config.load(p), p)
-    assert json.loads(p.read_text(encoding="utf-8"))["board"] == "COM5"
+    assert json.loads(p.read_text(encoding="utf-8"))["board"] == "auto"  # PHASE6 §2: default board is auto
 
 
 def test_autostart_preserved_false_and_true(tmp_path):
@@ -109,7 +109,7 @@ def test_non_object_json_returns_defaults_and_keeps_file(tmp_path, raw):
     p.write_text(raw, encoding="utf-8")
     c = config.load(p)
     assert (get(c, "board"), get(c, "sys"), get(c, "ai"), get(c, "autostart")) == (
-        "COM5", "COM21", "COM23", True
+        "auto", "COM21", "COM23", True  # PHASE6 §2: default board is auto
     )
     assert p.exists()
     assert p.read_text(encoding="utf-8") == raw
@@ -120,7 +120,7 @@ def test_partial_json_missing_keys_fall_back_to_defaults(tmp_path):
     p_empty.write_text("{}", encoding="utf-8")
     c0 = config.load(p_empty)
     assert (get(c0, "board"), get(c0, "sys"), get(c0, "ai"), get(c0, "autostart")) == (
-        "COM5", "COM21", "COM23", True
+        "auto", "COM21", "COM23", True  # PHASE6 §2: default board is auto
     )
 
     p_board = tmp_path / "board_only.json"
@@ -134,7 +134,7 @@ def test_partial_json_missing_keys_fall_back_to_defaults(tmp_path):
     p_tail.write_text('{"ai": "", "autostart": false}', encoding="utf-8")
     c2 = config.load(p_tail)
     assert (get(c2, "board"), get(c2, "sys"), get(c2, "ai"), get(c2, "autostart")) == (
-        "COM5", "COM21", "", False
+        "auto", "COM21", "", False  # PHASE6 §2: default board is auto
     )
 
 
@@ -150,7 +150,7 @@ def test_wrong_value_types_fall_back_to_defaults(tmp_path, bad_obj):
     p.write_text(raw, encoding="utf-8")
     c = config.load(p)
     assert (get(c, "board"), get(c, "sys"), get(c, "ai"), get(c, "autostart")) == (
-        "COM5", "COM21", "COM23", True
+        "auto", "COM21", "COM23", True  # PHASE6 §2: default board is auto
     )
     assert p.exists()
     assert p.read_text(encoding="utf-8") == raw
@@ -224,24 +224,24 @@ def test_explicit_path_without_defaults_path_ignores_programdata(tmp_path, monke
     (pd / "CenterMonitor" / "defaults.json").write_text(json.dumps({"board": "COM12"}))
     monkeypatch.setenv("ProgramData", str(pd))
     monkeypatch.setenv("PROGRAMDATA", str(pd))
-    assert _cfg4(config.load(tmp_path / "nope.json")) == ("COM5", "COM21", "COM23", True)
+    assert _cfg4(config.load(tmp_path / "nope.json")) == ("auto", "COM21", "COM23", True)  # PHASE6 §2: default board is auto
 
 
 @pytest.mark.parametrize("raw", ["{broken", "[]", '"x"', "", "null"])
 def test_corrupt_defaults_gives_code_values(tmp_path, raw):
     d = _defaults(tmp_path, raw)
-    assert _cfg4(config.load(tmp_path / "nope.json", defaults_path=d)) == ("COM5", "COM21", "COM23", True)
+    assert _cfg4(config.load(tmp_path / "nope.json", defaults_path=d)) == ("auto", "COM21", "COM23", True)  # PHASE6 §2: default board is auto
 
 
 def test_missing_defaults_file_gives_code_values(tmp_path):
     assert _cfg4(config.load(tmp_path / "nope.json", defaults_path=tmp_path / "none.json")) == (
-        "COM5", "COM21", "COM23", True)
+        "auto", "COM21", "COM23", True)  # PHASE6 §2: default board is auto
 
 
 def test_path_none_no_programdata_file_gives_code_values(tmp_path, monkeypatch):
     monkeypatch.setenv("ProgramData", str(tmp_path / "empty"))
     monkeypatch.setenv("PROGRAMDATA", str(tmp_path / "empty"))
-    assert _cfg4(config.load()) == ("COM5", "COM21", "COM23", True)
+    assert _cfg4(config.load()) == ("auto", "COM21", "COM23", True)  # PHASE6 §2: default board is auto
 
 
 def test_partial_defaults_fill_rest_from_code(tmp_path):

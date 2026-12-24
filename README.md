@@ -17,7 +17,7 @@ AIMonitor     -> TCP 127.0.0.1:7782 -+
 ```
 
 1. Point SystemMonitor at `127.0.0.1:7781` and AIMonitor at `127.0.0.1:7782` (plain TCP, loopback only). No virtual COM driver is needed.
-2. The board is **COM5** (or WiFi). Ports, the board and **Apps connect via** (`TCP` or the legacy `COM (com0com)` mode) can be changed in the Settings window (right-click the tray icon) and are saved to `%APPDATA%\CenterMonitor\bridge.json`.
+2. By default the board port is **Auto** (the bridge finds the USB board automatically), or you can pick a fixed COM port or WiFi. Ports, the board and **Apps connect via** (`TCP` or the legacy `COM (com0com)` mode) can be changed in the Settings window (right-click the tray icon) and are saved to `%APPDATA%\CenterMonitor\bridge.json`.
 3. Install dependencies and run from the repo root (Python 3.11+):
 
 ```
@@ -26,12 +26,12 @@ python -m tools.bridge              # tray icon (use pythonw -m tools.bridge for
 python -m tools.bridge --no-tray    # console status every 10 s, Ctrl+C to quit
 ```
 
-`--board`, `--sys` and `--ai` override the saved ports for that run only; `--sys` and `--ai` apply to the serial host mode only. Tests: `python -m pytest tools/bridge/tests -q`. A real board is not covered by the tests.
+`--board`, `--sys` and `--ai` override the saved ports for that run only (`--board auto` enables auto-detection); `--sys` and `--ai` apply to the serial host mode only. Tests: `python -m pytest tools/bridge/tests -q`. A real board is not covered by the tests.
 
 ## Windows installer
 
 Install Python 3.11+, PlatformIO, bridge dependencies (`pip install -r tools/bridge/requirements.txt`), and Inno Setup 6. Run `pwsh -File installer/build.ps1` using PowerShell 7 from the repository. It stops on errors and creates `installer/Output/CenterMonitor-Setup-<version>.exe`.
 
-Run the installer as administrator, choose the physical board port, and select the optional firmware flash task. Close SystemMonitor/AIMonitor serial apps using that port first. The finish page reports the TCP endpoints for each monitor. Upgrading from 0.1.0 removes the old com0com pairs and, if the old installer installed it, com0com itself (best effort; failures are shown on the finish page).
+Run the installer as administrator, leave the board port on **Auto (detect)** (or choose a specific COM port), and select the optional firmware flash task. Close SystemMonitor/AIMonitor serial apps using that port first. The finish page reports the TCP endpoints for each monitor. Upgrading from 0.1.0 removes the old com0com pairs and, if the old installer installed it, com0com itself (best effort; failures are shown on the finish page).
 
 Right-click the tray icon for **Flash firmware…** or **Settings…** (including **Start with Windows**). Flash accepts the bundled firmware folder or a single application `.bin`; it does not erase NVS. A standalone `CenterMonitorBridge.exe --flash --port COM5` starts flashing and waits for you to close the result window. Uninstall removes startup registration and shared defaults, cleans any leftover com0com from 0.1.0, and preserves `%APPDATA%\CenterMonitor`.

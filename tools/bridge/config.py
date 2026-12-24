@@ -2,7 +2,7 @@ import json
 import os
 from pathlib import Path
 
-DEFAULTS = {"board": "COM5", "sys": "COM21", "ai": "COM23", "autostart": True,
+DEFAULTS = {"board": "auto", "sys": "COM21", "ai": "COM23", "autostart": True,
             "board_mode": "usb", "board_host": "centermonitor.local", "board_tcp_port": 7777,
             "host_mode": "tcp", "sys_tcp_port": 7781, "ai_tcp_port": 7782}
 
@@ -60,9 +60,20 @@ def _fix_host(data):
     return data
 
 
+def _normalize_board(value):
+    if not isinstance(value, str):
+        return DEFAULTS["board"]
+    stripped = value.strip()
+    if not stripped or stripped.casefold() == "auto":
+        return "auto"
+    return value
+
+
 def _merge(result, data):
     merged = dict(result)
-    for key in ("board", "sys", "ai"):
+    if isinstance(data.get("board"), str):
+        merged["board"] = _normalize_board(data["board"])
+    for key in ("sys", "ai"):
         if isinstance(data.get(key), str):
             merged[key] = data[key]
     if isinstance(data.get("autostart"), bool):
@@ -84,6 +95,7 @@ def save(cfg, path=None):
     target = Path(path) if path is not None else _default_path()
     data = {key: (cfg.get(key, default) if isinstance(cfg, dict) else getattr(cfg, key, default))
             for key, default in DEFAULTS.items()}
+    data["board"] = _normalize_board(data["board"])
     data["board_mode"] = data["board_mode"] if data["board_mode"] in ("usb", "wifi") else "usb"
     data["board_host"] = data["board_host"] if isinstance(data["board_host"], str) else "centermonitor.local"
     if not isinstance(data["board_tcp_port"], int) or isinstance(data["board_tcp_port"], bool) or not 1 <= data["board_tcp_port"] <= 65535:

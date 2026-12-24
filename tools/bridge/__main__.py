@@ -34,8 +34,11 @@ def _describe(status):
 def _validate(parser, cfg):
     if not cfg.get("board", "").strip():
         parser.error("board port cannot be blank")
+    if cfg["board"].strip().casefold() == "auto":
+        cfg["board"] = "auto"
     names = ("board", "sys", "ai") if cfg.get("host_mode") == "serial" else ("board",)
-    used = [cfg.get(k, "").strip().casefold() for k in names if cfg.get(k, "").strip()]
+    used = [cfg.get(k, "").strip().casefold() for k in names
+            if cfg.get(k, "").strip() and not (k == "board" and cfg["board"] == "auto")]
     if len(used) != len(set(used)):
         parser.error("board, sys and ai ports must all be different")
 

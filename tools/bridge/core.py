@@ -8,10 +8,20 @@ import errno
 
 try:
     import serial
+    from serial.tools import list_ports
 except ImportError:  # Keep --help usable before optional runtime dependencies are installed.
     serial = None
+    list_ports = None
 
 from .config import _fix_host
+from .detect import (
+    ENUM_INTERVAL,
+    NEW_PORT_DELAY,
+    PROBE_TIMEOUT,
+    RESCAN_INTERVAL,
+    candidates,
+    find_board,
+)
 from .routing import route_reply
 
 LIMIT = 16384
@@ -205,12 +215,21 @@ def overall_color(status, now):
 
 
 class Bridge:
-    def __init__(self, config, port_factory=None, reconnect_interval=2.0):
+    def __init__(self, config, port_factory=None, reconnect_interval=2.0,
+                 comports=None, probe_timeout=PROBE_TIMEOUT,
+                 enum_interval=ENUM_INTERVAL, new_port_delay=NEW_PORT_DELAY,
+                 rescan_interval=RESCAN_INTERVAL):
         self.config = dict(config) if isinstance(config, dict) else {
             k: getattr(config, k) for k in ("board", "sys", "ai", "host_mode", "sys_tcp_port", "ai_tcp_port")
             if hasattr(config, k)}
+        self._normalise_board_config(self.config)
         self.port_factory = port_factory or (serial.Serial if serial is not None else _missing_serial)
         self.reconnect_interval = reconnect_interval
+        self.comports = comports or (list_ports.comports if list_ports is not None else (lambda: []))
+        self.probe_timeout = probe_timeout
+        self.enum_interval = enum_interval
+        self.new_port_delay = new_port_delay
+        self.rescan_interval = rescan_interval
         self._lock = threading.RLock()
         self._board_write_lock = threading.Lock()
         self._stop_ev = threading.Event()
@@ -219,14 +238,53 @@ class Bridge:
         self._thread = None
         self._running = False
         self._board = None
+        self._board_port = None
+        self._last_board_port = None
         self._board_error = None
         self._board_dropped = 0
         self._board_buf = bytearray()
         self._board_discard = False
         self._board_paused = False
+        self._resumed_scan = False
         self._pause_changed = threading.Event()
+        self._detect_thread = None
+        self._detect_probing = False
+        self._detect_cancel = None
+        self._detect_status = None
+        self._detect_result = None
+        self._detect_ports = None
+        self._enum_thread = None
+        self._enum_result = None
+        self._enum_gen = 0
+        self._drop_pending = False
         self._sides = {n: self._new_side(n) for n in ("sys", "ai")}
         self.on_cmd_reply = None
+
+    @staticmethod
+    def _normalise_board_config(cfg):
+        board = cfg.get("board")
+        if isinstance(board, str) and board.strip().casefold() == "auto":
+            cfg["board"] = "auto"
+
+    @staticmethod
+    def _is_auto_cfg(cfg):
+        return (cfg.get("board_mode", "usb") == "usb" and
+                str(cfg.get("board", "")).strip().casefold() == "auto")
+
+    def _is_auto(self):
+        return self._is_auto_cfg(self.config)
+
+    def _safe_comports(self):
+        try:
+            return list(self.comports() or [])
+        except Exception:
+            return []
+
+    def _exclude_ports(self):
+        fixed = _fix_host(dict(self.config))
+        if fixed["host_mode"] == "serial":
+            return (self.config.get("sys", "") or "", self.config.get("ai", "") or "")
+        return ()
 
     def _host_target(self, name):
         """("tcp", port) or ("serial", COM name) for a side, from the current config."""
@@ -261,6 +319,10 @@ class Bridge:
             self._stop_ev = stop_ev
             self._pause_changed.clear()
             self._running = True
+            if self._is_auto() and not self._board_paused and self._board is None:
+                self._detect_status = "searching"
+                if self._board_error == "board not found":
+                    self._board_error = None
             self._thread = threading.Thread(target=self._run, args=(stop_ev,),
                                             name="CenterMonitorBridge", daemon=True)
             self._thread.start()
@@ -270,10 +332,18 @@ class Bridge:
         with self._lock:
             self._running = False
             self._stop_ev.set()
+            if self._detect_cancel is not None:
+                self._detect_cancel.set()
+            self._detect_status = None
+            if self._board_error == "board not found":
+                self._board_error = None
             thread = self._thread
+            detect_thread = self._detect_thread
             board = self._board
         if isinstance(board, _TcpBoard):
             board.close()  # Interrupt a TCP read/write immediately; connect watches stop_ev.
+        if detect_thread and detect_thread is not threading.current_thread():
+            detect_thread.join(timeout=0.5)
         if thread and thread is not threading.current_thread():
             thread.join(timeout=0.8)
         if thread is None or not thread.is_alive():
@@ -284,7 +354,8 @@ class Bridge:
         with self._lock:
             board = self._board
             self._close_board()
-            if not self._is_open(board):
+            detect_alive = self._detect_thread is not None and self._detect_thread.is_alive()
+            if not self._is_open(board) and not self._detect_probing:
                 self._pause_changed.set()
             for name, side in self._sides.items():
                 if name not in keep:
@@ -293,22 +364,58 @@ class Bridge:
     def reconfigure(self, config):
         with self._lock:
             self.config = dict(config)
+            self._normalise_board_config(self.config)
+            if not self._is_auto():
+                self._last_board_port = None
+            self._enum_gen += 1
+            self._enum_result = None
             if self._running:
                 # Keep the worker running. The event also cancels an active TCP open.
                 self._reconfigure_ev.set()
+                if self._detect_cancel is not None:
+                    self._detect_cancel.set()
                 return
             self._sides = {n: self._new_side(n) for n in ("sys", "ai")}
+            if self._detect_result is not None:
+                self._close_port(self._detect_result[1])
+                self._detect_result = None
+            self._detect_ports = None
             self._board_error = None
             self._board_dropped = 0
             self._board_buf.clear()
+            self._detect_status = None
+            self._board_port = None
 
     def status(self):
         with self._lock:
+            board_auto = self._is_auto()
+            reconfiguring = self._reconfigure_ev.is_set()
+            connected = bool(not reconfiguring and not self._board_paused and
+                             self._board and self._is_open(self._board))
+            if self.config.get("board_mode", "usb") == "wifi":
+                board_port = None
+            elif board_auto:
+                board_port = self._board_port if connected else None
+            else:
+                board_port = self.config.get("board", "COM5")
+            if not self._running or self._board_paused or not board_auto or connected:
+                board_search = None
+            elif reconfiguring:
+                board_search = "searching"
+            else:
+                board_search = self._detect_status
+            board_error = self._board_error
+            if board_search == "searching" or ((not self._running or self._board_paused) and board_error == "board not found"):
+                board_error = None
             return {
                 "running": self._running,
-                "board_connected": bool(not self._board_paused and self._board and self._is_open(self._board)),
-                "board_error": self._board_error,
+                "board_connected": connected,
+                "board_paused": self._board_paused,
+                "board_error": board_error,
                 "board_dropped": self._board_dropped,
+                "board_auto": board_auto,
+                "board_port": board_port,
+                "board_search": board_search,
                 **{name: self._side_status(side) for name, side in self._sides.items()},
             }
 
@@ -321,13 +428,21 @@ class Bridge:
         return info
 
     def pause_board(self, port=None):
-        if port is not None and str(port).casefold() != str(self.config.get("board", "")).casefold():
-            return False
         with self._lock:
+            if not self._is_auto():
+                if port is not None and str(port).casefold() != str(self.config.get("board", "")).casefold():
+                    return False
             if not self._running:
                 return False
             self._board_paused = True
             self._pause_changed.clear()
+            self._enum_gen += 1
+            self._enum_result = None
+            if self._detect_cancel is not None:
+                self._detect_cancel.set()
+            self._detect_status = None
+            if self._board_error == "board not found":
+                self._board_error = None
         if self._pause_changed.wait(timeout=3.0):
             return True
         self.resume_board()
@@ -338,7 +453,12 @@ class Bridge:
             if not self._board_paused:
                 return False
             self._board_paused = False
+            self._resumed_scan = True
             self._pause_changed.clear()
+            if self._is_auto() and self._board is None:
+                self._detect_status = "searching"
+                if self._board_error == "board not found":
+                    self._board_error = None
         return True
 
     @staticmethod
@@ -399,6 +519,10 @@ class Bridge:
     def _close_board(self):
         self._close_port(self._board)
         self._board = None
+        self._board_port = None
+        if self._detect_result is not None:
+            self._close_port(self._detect_result[1])
+            self._detect_result = None
         self._board_buf.clear()
         self._board_discard = False
 
@@ -444,8 +568,117 @@ class Bridge:
                 if self._stop_ev is stop_ev:
                     self._running = False
 
+    def _start_detect(self, has_followup=False):
+        with self._lock:
+            if not self._running or self._board_paused or not self._is_auto() or self._board is not None:
+                return
+            if self._detect_thread is not None and self._detect_thread.is_alive():
+                return
+            cancel = threading.Event()
+            self._detect_cancel = cancel
+            self._detect_status = "searching"
+            if self._board_error == "board not found":
+                self._board_error = None
+            exclude = self._exclude_ports()
+            last = self._last_board_port
+            reconfig_ev = self._reconfigure_ev
+            stop_ev = self._stop_ev
+
+        def worker():
+            res = None
+            scanned_ports = None
+            probing = False
+            try:
+                ports = self._safe_comports()
+                with self._lock:
+                    if (cancel.is_set() or stop_ev.is_set() or reconfig_ev.is_set() or
+                            not self._running or self._board_paused or not self._is_auto() or
+                            self._board is not None or self._detect_result is not None):
+                        return
+                    self._detect_probing = True
+                    probing = True
+                scanned_ports = set(candidates(ports, exclude=exclude, last=last))
+                res = find_board(ports, self.port_factory, exclude=exclude, last=last,
+                                 timeout=self.probe_timeout, cancel=cancel)
+                if res is not None:
+                    res[1].timeout = READ_TIMEOUT
+                    res[1].write_timeout = BOARD_WRITE_TIMEOUT
+            except Exception:
+                if res is not None:
+                    self._close_port(res[1])
+                res = None
+            finally:
+                with self._lock:
+                    if probing:
+                        self._detect_probing = False
+                    cancelled = (cancel.is_set() or stop_ev.is_set() or reconfig_ev.is_set() or
+                                 not self._running or self._board_paused or not self._is_auto() or
+                                 self._board is not None or self._detect_result is not None)
+                    if cancelled:
+                        if res is not None:
+                            self._close_port(res[1])
+                    elif probing:
+                        if res is not None:
+                            self._detect_result = res
+                            self._detect_ports = None
+                        else:
+                            self._detect_ports = scanned_ports
+                            if self._drop_pending or has_followup:
+                                self._detect_status = "searching"
+                                if self._board_error == "board not found":
+                                    self._board_error = None
+                            else:
+                                self._detect_status = "not_found"
+                                self._board_error = "board not found"
+
+        thread = threading.Thread(target=worker, name="BoardDetect", daemon=True)
+        with self._lock:
+            self._detect_thread = thread
+        thread.start()
+
+    def _start_enum(self):
+        with self._lock:
+            if not self._running or self._board_paused or not self._is_auto() or self._board is not None:
+                return
+            if self._enum_thread is not None and self._enum_thread.is_alive():
+                return
+            exclude = self._exclude_ports()
+            last = self._last_board_port
+            gen = self._enum_gen
+            reconfig_ev = self._reconfigure_ev
+            stop_ev = self._stop_ev
+
+        def worker():
+            try:
+                ports = self._safe_comports()
+                current = set(candidates(ports, exclude=exclude, last=last))
+            except Exception:
+                current = set()
+            with self._lock:
+                if (gen != self._enum_gen or stop_ev.is_set() or reconfig_ev.is_set() or
+                        not self._running or self._board_paused or not self._is_auto() or
+                        self._board is not None):
+                    return
+                self._enum_result = current
+
+        thread = threading.Thread(target=worker, name="BoardEnum", daemon=True)
+        with self._lock:
+            self._enum_thread = thread
+        thread.start()
+
     def _loop(self, stop_ev):
         retry = {"board": 0.0, "sys": 0.0, "ai": 0.0}
+        first_scan_pending = True
+        known_ports = None
+        next_enum_at = 0.0
+        last_scan_finished_at = None
+        new_port_retry_at = None
+        pending_new_ports = set()
+        active_scan_new_ports = set()
+        scan_was_active = False
+        last_drop_scan_at = None
+        pending_resume_retry = False
+        resume_retry_at = None
         while not stop_ev.is_set():
             if self._reconfigure_ev.is_set():
                 with self._lock:
@@ -455,28 +688,172 @@ class Bridge:
                     self._close_all(keep)
                     self._sides = {n: (self._sides[n] if n in keep else self._new_side(n))
                                    for n in ("sys", "ai")}
+                    if self._detect_cancel is not None:
+                        self._detect_cancel.set()
+                    self._enum_gen += 1
+                    self._enum_result = None
+                    self._detect_ports = None
+                    self._detect_status = "searching" if (self._is_auto() and not self._board_paused) else None
+                    self._board_port = None
                     self._board_error = None
                     self._board_dropped = 0
+                    self._drop_pending = False
+                    self._resumed_scan = False
                     self._reconfigure_ev.clear()
                 retry = {"board": 0.0, "sys": 0.0, "ai": 0.0}
+                first_scan_pending = True
+                known_ports = None
+                next_enum_at = 0.0
+                last_scan_finished_at = None
+                new_port_retry_at = None
+                pending_new_ports = set()
+                active_scan_new_ports = set()
+                scan_was_active = False
+                pending_resume_retry = False
+                resume_retry_at = None
             now = time.monotonic()
+            detect_alive = self._detect_thread is not None and self._detect_thread.is_alive()
+            adopted_leftover = b""
             if self._board_paused:
-                board = self._board
-                self._close_port(board)
-                if not self._is_open(board):
-                    self._board = None
-                    self._board_buf.clear()
-                    self._board_discard = False
-                    self._pause_changed.set()
-            if not self._board_paused and self._board is None and now >= retry["board"]:
-                try:
-                    self._board = self._make_port(self.config.get("board", "COM5"), board=True)
-                    self._board_buf.clear()
-                    self._board_discard = False
-                    self._board_error = None
-                except Exception as exc:
-                    self._board_error = str(exc)
-                    retry["board"] = now + self.reconnect_interval
+                with self._lock:
+                    board = self._board
+                    self._close_port(board)
+                    if self._detect_result is not None:
+                        self._close_port(self._detect_result[1])
+                        if not self._is_open(self._detect_result[1]):
+                            self._detect_result = None
+                    if not self._is_open(board):
+                        self._board = None
+                        self._board_port = None
+                        self._board_buf.clear()
+                        self._board_discard = False
+                        self._enum_result = None
+                        self._detect_ports = None
+                        if self._detect_result is None and not self._detect_probing:
+                            self._pause_changed.set()
+                new_port_retry_at = None
+                pending_new_ports.clear()
+                active_scan_new_ports.clear()
+                pending_resume_retry = False
+                resume_retry_at = None
+            else:
+                with self._lock:
+                    if (self._board is None and self._detect_result is not None and
+                            not stop_ev.is_set() and not self._reconfigure_ev.is_set()):
+                        device, handle, adopted_leftover = self._detect_result
+                        self._detect_result = None
+                        self._board = handle
+                        self._board_port = device
+                        self._last_board_port = device
+                        self._board_buf.clear()
+                        self._board_discard = False
+                        self._board_error = None
+                        self._detect_status = None
+                if self._board is None:
+                    if not self._is_auto():
+                        if now >= retry["board"]:
+                            try:
+                                target = self.config.get("board", "COM5")
+                                self._board = self._make_port(target, board=True)
+                                self._board_port = None if self.config.get("board_mode", "usb") == "wifi" else target
+                                self._board_buf.clear()
+                                self._board_discard = False
+                                self._board_error = None
+                            except Exception as exc:
+                                self._board_error = str(exc)
+                                retry["board"] = now + self.reconnect_interval
+                    else:
+                        if self._resumed_scan:
+                            with self._lock:
+                                self._resumed_scan = False
+                                self._enum_gen += 1
+                                self._enum_result = None
+                                self._detect_ports = None
+                            first_scan_pending = True
+                            new_port_retry_at = None
+                            pending_new_ports.clear()
+                            known_ports = None
+                            pending_resume_retry = True
+                            resume_retry_at = None
+                        if scan_was_active and not detect_alive:
+                            scan_was_active = False
+                            last_scan_finished_at = now
+                            with self._lock:
+                                scanned_ports = self._detect_ports
+                                self._detect_ports = None
+                            if scanned_ports is not None:
+                                if known_ports is None:
+                                    known_ports = scanned_ports
+                                next_enum_at = now + self.enum_interval
+                            if active_scan_new_ports:
+                                pending_new_ports = set(active_scan_new_ports)
+                                new_port_retry_at = last_scan_finished_at + self.new_port_delay
+                                active_scan_new_ports.clear()
+                            elif pending_resume_retry:
+                                pending_resume_retry = False
+                                resume_retry_at = last_scan_finished_at + self.new_port_delay
+                        if detect_alive:
+                            scan_was_active = True
+                        else:
+                            with self._lock:
+                                enum_ports = self._enum_result
+                                self._enum_result = None
+                            if enum_ports is not None:
+                                next_enum_at = now + self.enum_interval
+                                if known_ports is None:
+                                    known_ports = enum_ports
+                                else:
+                                    new_ports = enum_ports - known_ports
+                                    known_ports = enum_ports
+                                    if new_ports:
+                                        active_scan_new_ports = new_ports
+                                        new_port_retry_at = None
+                                        pending_new_ports.clear()
+                                    elif pending_new_ports:
+                                        pending_new_ports &= enum_ports
+                                        if not pending_new_ports:
+                                            new_port_retry_at = None
+                                            if not self._drop_pending and resume_retry_at is None:
+                                                with self._lock:
+                                                    if self._detect_status == "searching":
+                                                        self._detect_status = "not_found"
+                                                        self._board_error = "board not found"
+                            if not first_scan_pending and (known_ports is None or now >= next_enum_at):
+                                self._start_enum()
+                            should_scan = False
+                            has_followup = False
+                            if first_scan_pending:
+                                first_scan_pending = False
+                                should_scan = True
+                                has_followup = pending_resume_retry
+                            elif active_scan_new_ports:
+                                should_scan = True
+                                has_followup = True
+                            elif self._drop_pending:
+                                if last_drop_scan_at is None or now - last_drop_scan_at >= self.reconnect_interval:
+                                    self._drop_pending = False
+                                    last_drop_scan_at = now
+                                    should_scan = True
+                            elif new_port_retry_at is not None and now >= new_port_retry_at:
+                                new_port_retry_at = None
+                                pending_new_ports.clear()
+                                should_scan = True
+                            elif resume_retry_at is not None and now >= resume_retry_at:
+                                resume_retry_at = None
+                                should_scan = True
+                            elif last_scan_finished_at is not None and now - last_scan_finished_at >= self.rescan_interval:
+                                should_scan = True
+                            if should_scan:
+                                resume_retry_at = None
+                                self._start_detect(has_followup=has_followup)
+                                scan_was_active = True
+                else:
+                    new_port_retry_at = None
+                    pending_new_ports.clear()
+                    active_scan_new_ports.clear()
+                    scan_was_active = False
+                    pending_resume_retry = False
+                    resume_retry_at = None
             if stop_ev.is_set() or self._reconfigure_ev.is_set():
                 continue
             for name, side in self._sides.items():
@@ -503,6 +880,8 @@ class Bridge:
                         side["open"] = False
                         side["error"] = str(exc)
                         retry[name] = now + self.reconnect_interval
+            if adopted_leftover:
+                self._process_board_bytes(adopted_leftover, retry)
             try:
                 self._poll_board(retry)
             except Exception as exc:
@@ -518,9 +897,15 @@ class Bridge:
             stop_ev.wait(0.002)
 
     def _failed_board(self, exc, retry):
-        self._close_board()
-        self._board_error = str(exc)
-        retry["board"] = time.monotonic() + self.reconnect_interval
+        with self._lock:
+            self._close_board()
+            self._board_error = str(exc)
+            retry["board"] = time.monotonic() + self.reconnect_interval
+            if self._is_auto():
+                self._drop_pending = True
+                if not self._board_paused:
+                    self._detect_status = "searching"
+                    self._board_error = None
 
     def _failed_side(self, side, exc, retry, name):
         self._close_side(side)
@@ -659,6 +1044,10 @@ class Bridge:
         except Exception as exc:
             self._failed_board(exc, retry)
             return False
+        self._process_board_bytes(data, retry)
+        return len(data) >= 4096 or waiting > len(data)
+
+    def _process_board_bytes(self, data, retry):
         for byte in data:
             if byte == 10:
                 if self._board_discard:
@@ -698,6 +1087,5 @@ class Bridge:
                 if len(self._board_buf) > LIMIT:
                     self._board_buf.clear()
                     self._board_discard = True
-        return len(data) >= 4096 or waiting > len(data)
 
 

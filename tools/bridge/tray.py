@@ -44,6 +44,45 @@ def _menu_row(label, side):
     return f"{label} {side['port']}: {detail}"
 
 
+def _board_auto_text(status):
+    if not status.get("running", False):
+        return "Board: Auto — stopped"
+    if status.get("board_paused"):
+        return "Board: Auto — paused"
+    if status.get("board_connected") and status.get("board_port"):
+        return f"Board: Auto → {status['board_port']} ok"
+    search = status.get("board_search")
+    if search == "searching":
+        return "Board: Auto (searching…)"
+    if search == "not_found":
+        return "Board: Auto — not found"
+    return "Board: Auto (searching…)"
+
+
+def _is_auto(config, status):
+    if "board_auto" in status:
+        return bool(status["board_auto"])
+    return (config.get("board_mode", "usb") == "usb" and
+            str(config.get("board", "")).strip().casefold() == "auto")
+
+
+def _board_target(config):
+    return (config.get("board_host", "centermonitor.local") if config.get("board_mode") == "wifi"
+            else config.get("board", "COM5"))
+
+
+def _board_menu_text(config, status):
+    if _is_auto(config, status):
+        return _board_auto_text(status)
+    return f"Board {_board_target(config)}: {'connected' if status['board_connected'] else 'disconnected'}"
+
+
+def _board_tip_text(config, status):
+    if _is_auto(config, status):
+        return _board_auto_text(status)
+    return f"Board: {_board_target(config)} {'ok' if status['board_connected'] else 'down'}"
+
+
 def run_tray(bridge, open_settings, quit_callback, open_flash=None):
     initial = bridge.status()
     first_color = overall_color(initial, time.monotonic())
@@ -53,10 +92,7 @@ def run_tray(bridge, open_settings, quit_callback, open_flash=None):
     last_rows = [None]
 
     def board_row(item):
-        connected = bridge.status()["board_connected"]
-        target = (bridge.config.get("board_host", "centermonitor.local") if bridge.config.get("board_mode") == "wifi"
-                  else bridge.config.get('board', 'COM5'))
-        return f"Board {target}: {'connected' if connected else 'disconnected'}"
+        return _board_menu_text(bridge.config, bridge.status())
 
     def sys_row(item):
         return _menu_row("System", bridge.status()["sys"])
@@ -94,10 +130,7 @@ def run_tray(bridge, open_settings, quit_callback, open_flash=None):
             if color != last_color[0]:
                 icon.icon = _icon_image(color)
                 last_color[0] = color
-            board = (bridge.config.get("board_host", "centermonitor.local") if bridge.config.get("board_mode") == "wifi"
-                     else bridge.config.get("board", "COM5"))
-            tip = (f"CenterMonitor bridge — Board: {board} "
-                   f"{'ok' if status['board_connected'] else 'down'} · "
+            tip = (f"CenterMonitor bridge — {_board_tip_text(bridge.config, status)} · "
                    f"{_side_text('sys', status['sys'], now)} · "
                    f"{_side_text('ai', status['ai'], now)}")
             icon.title = tip[:127]

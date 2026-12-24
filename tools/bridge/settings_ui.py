@@ -14,6 +14,27 @@ from . import autostart
 
 
 HOST_MODES = ("TCP (recommended)", "COM (com0com)")
+AUTO_LABEL = "Auto (detect)"
+
+
+def _board_status_text(bridge):
+    if bridge is None:
+        return ""
+    status = bridge.status()
+    if not status.get("board_auto"):
+        return ""
+    if not status.get("running", False):
+        return "Stopped"
+    if status.get("board_paused"):
+        return "Paused"
+    if status.get("board_connected") and status.get("board_port"):
+        return f"Detected: {status['board_port']}"
+    search = status.get("board_search")
+    if search == "searching":
+        return "Searching…"
+    if search == "not_found":
+        return "Not found"
+    return "Searching…"
 
 
 class SettingsWindow:
@@ -65,28 +86,38 @@ class SettingsWindow:
             root.after(200, poll_raise)
 
         fields = {}
-        for row, (key, label) in enumerate((("board", "Board"), ("sys", "System"), ("ai", "AI"))):
+        ttk.Label(root, text="Board").grid(row=0, column=0, padx=10, pady=(6, 0), sticky="w")
+        board_box = ttk.Combobox(root, width=42)
+        board_box.grid(row=0, column=1, padx=10, pady=(6, 0))
+        init_board = initial.get("board", "")
+        board_box.set(AUTO_LABEL if str(init_board).strip().casefold() == "auto" else init_board)
+        fields["board"] = board_box
+
+        board_status = tk.StringVar(master=root, value=_board_status_text(self.bridge))
+        ttk.Label(root, textvariable=board_status).grid(row=1, column=1, padx=10, pady=(0, 4), sticky="w")
+
+        for row, (key, label) in enumerate((("sys", "System"), ("ai", "AI")), start=2):
             ttk.Label(root, text=label).grid(row=row, column=0, padx=10, pady=6, sticky="w")
             box = ttk.Combobox(root, width=42)
             box.grid(row=row, column=1, padx=10, pady=6)
             box.set(initial.get(key, ""))
             fields[key] = box
 
-        wifi_row = 3
+        wifi_row = 4
         ttk.Label(root, text="Board destination").grid(row=wifi_row, column=0, padx=10, pady=6, sticky="w")
         mode = ttk.Combobox(root, width=42, values=("usb", "wifi"), state="readonly")
         mode.grid(row=wifi_row, column=1, padx=10, pady=6); mode.set(initial.get("board_mode", "usb"))
-        ttk.Label(root, text="WiFi host / TCP port").grid(row=4, column=0, padx=10, pady=6, sticky="w")
-        hostrow = ttk.Frame(root); hostrow.grid(row=4, column=1, sticky="w", padx=10, pady=6)
+        ttk.Label(root, text="WiFi host / TCP port").grid(row=5, column=0, padx=10, pady=6, sticky="w")
+        hostrow = ttk.Frame(root); hostrow.grid(row=5, column=1, sticky="w", padx=10, pady=6)
         host = ttk.Entry(hostrow, width=30); host.pack(side="left"); host.insert(0, initial.get("board_host", "centermonitor.local"))
         tcpport = ttk.Entry(hostrow, width=8); tcpport.pack(side="left", padx=5); tcpport.insert(0, str(initial.get("board_tcp_port", 7777)))
-        ttk.Label(root, text="Board WiFi SSID / password").grid(row=5, column=0, padx=10, pady=6, sticky="w")
-        wifirow = ttk.Frame(root); wifirow.grid(row=5, column=1, sticky="w", padx=10, pady=6)
+        ttk.Label(root, text="Board WiFi SSID / password").grid(row=6, column=0, padx=10, pady=6, sticky="w")
+        wifirow = ttk.Frame(root); wifirow.grid(row=6, column=1, sticky="w", padx=10, pady=6)
         ssid = ttk.Combobox(wifirow, width=23); ssid.pack(side="left")
         password = tk.StringVar(master=root)
         passbox = ttk.Entry(wifirow, width=17, textvariable=password, show="*"); passbox.pack(side="left", padx=4)
         feedback = tk.StringVar(master=root, value="")
-        ttk.Label(root, textvariable=feedback).grid(row=6, column=0, columnspan=2, padx=10, sticky="w")
+        ttk.Label(root, textvariable=feedback).grid(row=7, column=0, columnspan=2, padx=10, sticky="w")
         events = queue.Queue()
         pending = {"active": False}
         closing = threading.Event()
@@ -182,7 +213,7 @@ class SettingsWindow:
             update_wifi_actions()
             if root.winfo_exists(): root.after(100, poll_wifi)
 
-        wifi_actions = ttk.Frame(root); wifi_actions.grid(row=6, column=1, sticky="e", padx=10)
+        wifi_actions = ttk.Frame(root); wifi_actions.grid(row=7, column=1, sticky="e", padx=10)
         scan_button = ttk.Button(wifi_actions, text="Refresh SSIDs", command=lambda: wifi_action("scan")); scan_button.pack(side="left", padx=2)
         send_button = ttk.Button(wifi_actions, text="Send to board", command=lambda: wifi_action("send")); send_button.pack(side="left", padx=2)
         status_button = ttk.Button(wifi_actions, text="Board status", command=lambda: wifi_action("status")); status_button.pack(side="left", padx=2)
@@ -199,8 +230,8 @@ class SettingsWindow:
 
         mode.bind("<<ComboboxSelected>>", update_wifi_actions)
 
-        ttk.Label(root, text="Apps connect via").grid(row=7, column=0, padx=10, pady=6, sticky="w")
-        hostrow2 = ttk.Frame(root); hostrow2.grid(row=7, column=1, sticky="w", padx=10, pady=6)
+        ttk.Label(root, text="Apps connect via").grid(row=8, column=0, padx=10, pady=6, sticky="w")
+        hostrow2 = ttk.Frame(root); hostrow2.grid(row=8, column=1, sticky="w", padx=10, pady=6)
         host_mode = ttk.Combobox(hostrow2, width=16, values=HOST_MODES, state="readonly"); host_mode.pack(side="left")
         host_mode.set(HOST_MODES[1] if initial.get("host_mode", "tcp") == "serial" else HOST_MODES[0])
         ttk.Label(hostrow2, text="System port").pack(side="left", padx=(8, 2))
@@ -219,20 +250,34 @@ class SettingsWindow:
         auto_value = tk.BooleanVar(master=root, value=autostart.is_enabled() if getattr(sys, "frozen", False)
                                    else bool(initial.get("autostart", True)))
         ttk.Checkbutton(root, text="Start with Windows", variable=auto_value).grid(
-            row=8, column=0, columnspan=2, padx=10, sticky="w")
+            row=9, column=0, columnspan=2, padx=10, sticky="w")
 
         error = tk.StringVar(master=root)
         ttk.Label(root, textvariable=error, foreground="red", wraplength=380).grid(
-            row=9, column=0, columnspan=2, padx=10, sticky="w")
+            row=10, column=0, columnspan=2, padx=10, sticky="w")
 
         def refresh():
             ports = [f"{p.device} — {p.description}" for p in list_ports.comports()]
-            fields["board"]["values"] = ports
+            fields["board"]["values"] = [AUTO_LABEL] + ports
             for key in ("sys", "ai"):
                 fields[key]["values"] = [""] + ports  # blank = side disabled
 
+        def poll_board_status():
+            board_status.set(_board_status_text(self.bridge))
+            if root.winfo_exists():
+                root.after(1000, poll_board_status)
+
         def save():
-            values = {k: box.get().split()[0] if box.get().strip() else "" for k, box in fields.items()}
+            raw_board = fields["board"].get().strip()
+            if not raw_board:
+                board_val = ""
+            elif raw_board.casefold() in ("auto", AUTO_LABEL.casefold()):
+                board_val = "auto"
+            else:
+                board_val = raw_board.split()[0]
+            values = {k: box.get().split()[0] if box.get().strip() else ""
+                      for k, box in fields.items() if k != "board"}
+            values["board"] = board_val
             values["autostart"] = auto_value.get()
             values.update(board_mode=mode.get(), board_host=host.get().strip())
             try: values["board_tcp_port"] = int(tcpport.get())
@@ -253,7 +298,7 @@ class SettingsWindow:
             if values["host_mode"] == "tcp" and values["sys_tcp_port"] == values["ai_tcp_port"]:
                 error.set("System and AI TCP ports must be different."); return
             names = ("board",) if values["host_mode"] == "tcp" else ("board", "sys", "ai")
-            used = [values[k].casefold() for k in names if values[k]]
+            used = [values[k].casefold() for k in names if values[k] and not (k == "board" and values[k] == "auto")]
             if len(used) != len(set(used)):
                 error.set("Each configured port must be different.")
                 return
@@ -264,9 +309,9 @@ class SettingsWindow:
                 return
             root.destroy()
 
-        ttk.Button(root, text="Refresh ports", command=refresh).grid(row=10, column=0, padx=10, pady=10)
+        ttk.Button(root, text="Refresh ports", command=refresh).grid(row=11, column=0, padx=10, pady=10)
         actions = ttk.Frame(root)
-        actions.grid(row=10, column=1, padx=10, pady=10, sticky="e")
+        actions.grid(row=11, column=1, padx=10, pady=10, sticky="e")
         ttk.Button(actions, text="Save", command=save).pack(side="left", padx=4)
         def close():
             closing.set()
@@ -276,6 +321,7 @@ class SettingsWindow:
         root.protocol("WM_DELETE_WINDOW", close)
         refresh()
         poll_wifi()
+        poll_board_status()
         self._ready.set()
         poll_raise()
         try:
