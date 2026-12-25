@@ -1,0 +1,17 @@
+#pragma once
+
+#include <TFT_eSPI.h>
+#include <cstdint>
+
+void uiRoundRect(TFT_eSPI& gfx, int32_t x, int32_t y, int32_t w, int32_t h,
+                 int32_t r, uint32_t fg, uint32_t bg);
+
+void uiHeaderButton(TFT_eSPI& gfx, int32_t x, int32_t y, int32_t w, int32_t h,
+                    uint16_t fill, uint16_t border, uint16_t bg);
+
+void uiRotateIcon(TFT_eSPI& gfx, int32_t cx, int32_t cy, uint16_t color, uint16_t bg);
+void uiWifiIcon(TFT_eSPI& gfx, int32_t cx, int32_t cy, uint16_t color, uint16_t bg);
+void uiHomeIcon(TFT_eSPI& gfx, int32_t oy, uint16_t ink, uint16_t bg);
+void uiThemeIcon(TFT_eSPI& gfx, int32_t cx, int32_t cy, uint16_t color, uint16_t bg);
+void uiPauseIcon(TFT_eSPI& gfx, int32_t cx, int32_t cy, uint16_t color, uint16_t bg);
+void uiPlayIcon(TFT_eSPI& gfx, int32_t cx, int32_t cy, uint16_t color);

@@ -21,6 +21,7 @@
 #include "route.h"
 #include "sys/pet_view.h"
 #include "sys/ui.h"
+#include "ui_text.h"
 #include "wifi_link.h"
 #include "wifi_portal.h"
 #include "wifi_view.h"
@@ -343,6 +344,8 @@ static void goTo(Screen s) {
   if (screen == Screen::Ai) aiv::uiReleaseSprites();
   if (screen == Screen::Center) { centerLeave(); sysv::uiLeave(); }
   if (screen == Screen::System) sysv::uiLeave();
+  uiRelease(tft);
+  uiResetFallbackLog();
   screen = s;
   forgetPending = false;
   redraw = true;

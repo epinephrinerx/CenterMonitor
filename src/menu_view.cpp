@@ -5,6 +5,8 @@
 
 #include "app_icons.h"
 #include "controls.h"
+#include "ui_icons.h"
+#include "ui_text.h"
 
 extern TFT_eSPI tft;
 
@@ -23,15 +25,18 @@ const char* statusText(Src state) {
 }
 
 void drawDot(int x, int y, Src state) {
-  if (state == Src::None) tft.drawCircle(x, y, 4, TFT_DARKGREY);
-  else tft.fillCircle(x, y, 4, statusColor(state));
+  if (state == Src::None) {
+    tft.drawSmoothRoundRect(x - 4, y - 4, 4, 4, 0, 0, TFT_DARKGREY, TFT_BLACK);
+  } else {
+    tft.fillSmoothCircle(x, y, 4, statusColor(state), TFT_BLACK);
+  }
 }
 
 void drawTitle(const char* title, int x, int y, int maxWidth, uint16_t color) {
-  uint8_t font = tft.textWidth(title, 4) <= maxWidth ? 4 : 2;
+  const Face f = uiTextWidth(tft, title, Face::Title) <= maxWidth ? Face::Title : Face::Body;
   tft.setTextDatum(ML_DATUM);
   tft.setTextColor(color, TFT_BLACK);
-  tft.drawString(title, x, y, font);
+  uiDrawString(tft, title, x, y, f);
 }
 
 void drawIcon(int x, int y, const uint16_t* icon, bool dim) {
@@ -48,55 +53,35 @@ void drawIcon(int x, int y, const uint16_t* icon, bool dim) {
   tft.setSwapBytes(swap);
 }
 
-// Rotate arrow: an almost-full arc with a clockwise arrowhead (same geometry as
-// drawRotateIcon on the SYS/AI pages, drawn straight to the screen).
-void drawRotateIcon(int cx, int cy, uint16_t color, uint16_t bg) {
-  constexpr int r = 7;
-  constexpr uint32_t END_ANGLE = 320;  // TFT_eSPI: 0° = 6 o'clock, clockwise
-  tft.drawSmoothArc(cx, cy, r, r - 2, 40, END_ANGLE, color, bg, false);
-
-  const float a = static_cast<float>(END_ANGLE) * DEG_TO_RAD;
-  const int tipX = cx - static_cast<int>(lroundf(r * sinf(a))) + 1;
-  const int tipY = cy + static_cast<int>(lroundf(r * cosf(a)));
-  const int dx = static_cast<int>(lroundf(-cosf(a) * 4.0f));
-  const int dy = static_cast<int>(lroundf(-sinf(a) * 4.0f));
-  const int nx = -dy;
-  const int ny = dx;
-  tft.fillTriangle(tipX + dx, tipY + dy, tipX + nx, tipY + ny, tipX - nx,
-                   tipY - ny, color);
-}
-
 void drawRotate() {
   const int x = rotateBtnX(tft.width());
   const int cx = x + BTN_W / 2, cy = HEADER_H / 2;
   constexpr uint16_t track = 0x298A;  // rgb(0x2a3050), C_TRACK on the SYS page
-  tft.fillRoundRect(x, BTN_Y, BTN_W, BTN_H, 4, track);
-  tft.drawRoundRect(x, BTN_Y, BTN_W, BTN_H, 4, TFT_DARKGREY);
-  drawRotateIcon(cx, cy, TFT_WHITE, track);
+  uiHeaderButton(tft, x, BTN_Y, BTN_W, BTN_H, track, TFT_DARKGREY, TFT_BLACK);
+  uiRotateIcon(tft, cx, cy, TFT_WHITE, track);
 }
 
 void drawWifi() {
   const int x = themeBtnX(tft.width());
   const int cx = x + BTN_W / 2, cy = HEADER_H / 2;
-  tft.drawRoundRect(x, BTN_Y, BTN_W, BTN_H, 4, TFT_DARKGREY);
-  tft.drawArc(cx, cy + 3, 9, 9, 130, 230, TFT_WHITE, TFT_BLACK, true);
-  tft.drawArc(cx, cy + 3, 6, 6, 130, 230, TFT_WHITE, TFT_BLACK, true);
-  tft.fillCircle(cx, cy + 3, 1, TFT_WHITE);
+  constexpr uint16_t track = 0x298A;
+  uiHeaderButton(tft, x, BTN_Y, BTN_W, BTN_H, track, TFT_DARKGREY, TFT_BLACK);
+  uiWifiIcon(tft, cx, cy, TFT_WHITE, track);
 }
 
 void drawSourceTile(int x, const char* title, const uint16_t* icon, Src state) {
   const uint16_t frame = state == Src::Live ? TFT_CYAN : TFT_DARKGREY;
   const uint16_t ink = state == Src::Live ? TFT_WHITE : TFT_DARKGREY;
-  tft.drawRoundRect(x, 118, 148, 115, 8, frame);
+  uiRoundRect(tft, x, 118, 148, 115, 8, frame, TFT_BLACK);
   drawIcon(x + (148 - APP_ICON_W) / 2, 126, icon, state != Src::Live);
-  const uint8_t font = tft.textWidth(title, 4) <= 140 ? 4 : 2;
+  const Face f = uiTextWidth(tft, title, Face::Title) <= 140 ? Face::Title : Face::Body;
   tft.setTextDatum(MC_DATUM);
   tft.setTextColor(ink, TFT_BLACK);
-  tft.drawString(title, x + 74, 188, font);
+  uiDrawString(tft, title, x + 74, 188, f);
   drawDot(x + 20, 208, state);
   tft.setTextDatum(ML_DATUM);
   tft.setTextColor(ink, TFT_BLACK);
-  tft.drawString(statusText(state), x + 32, 208, 2);
+  uiDrawString(tft, statusText(state), x + 32, 208, Face::Body);
 }
 
 }  // namespace
@@ -106,13 +91,13 @@ void menuDraw(Src sys, Src ai, const char* clockText) {
   tft.setTextWrap(false);
   tft.setTextDatum(ML_DATUM);
   tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.drawString("CenterMonitor", 6, HEADER_H / 2, 2);
+  uiDrawString(tft, "CenterMonitor", 6, HEADER_H / 2, Face::Body);
   tft.setTextDatum(MR_DATUM);
-  tft.drawString(clockText, tft.width() - 6, HEADER_H / 2, 2);
+  uiDrawString(tft, clockText, tft.width() - 6, HEADER_H / 2, Face::Body);
   drawRotate();
   drawWifi();
 
-  tft.drawRoundRect(8, 34, 304, 77, 8, TFT_CYAN);
+  uiRoundRect(tft, 8, 34, 304, 77, 8, TFT_CYAN, TFT_BLACK);
   for (int row = 0; row < 2; ++row) {
     for (int col = 0; col < 2; ++col) {
       tft.drawRect(28 + col * 22, 52 + row * 22, 18, 18, TFT_CYAN);
@@ -122,12 +107,12 @@ void menuDraw(Src sys, Src ai, const char* clockText) {
   tft.setTextDatum(ML_DATUM);
   tft.setTextColor(TFT_WHITE, TFT_BLACK);
   int sx = 80;  // right of the 2x2 grid icon (ends x=68), inside the tile border (x<=311)
-  tft.drawString("SystemMonitor", sx, 91, 2);
-  sx += tft.textWidth("SystemMonitor", 2) + 10;
+  uiDrawString(tft, "SystemMonitor", sx, 91, Face::Body);
+  sx += uiTextWidth(tft, "SystemMonitor", Face::Body) + 10;
   drawDot(sx, 91, sys);
   sx += 16;
-  tft.drawString("AIMonitor", sx, 91, 2);
-  sx += tft.textWidth("AIMonitor", 2) + 10;
+  uiDrawString(tft, "AIMonitor", sx, 91, Face::Body);
+  sx += uiTextWidth(tft, "AIMonitor", Face::Body) + 10;
   drawDot(sx, 91, ai);
 
   drawSourceTile(8, "SystemMonitor", ICON_SYS, sys);

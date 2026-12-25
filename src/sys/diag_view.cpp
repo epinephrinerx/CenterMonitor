@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "../ui_text.h"
 #include "fmt.h"
 
 extern TFT_eSPI tft;
@@ -28,8 +29,16 @@ constexpr int PAGE_W = 320;
 constexpr int PAGE_H = 196;
 constexpr int ROW_X = 4;
 constexpr int ROW_Y0 = 34;
-constexpr int ROW_DY = 12;
 constexpr int MAX_COLS = 52;
+
+int rowDy() {
+  const int h = uiFontHeight(tft, Face::Small);
+  return h > 12 ? 13 : 12;
+}
+
+int rowY0() {
+  return uiFontHeight(tft, Face::Small) > 12 ? PAGE_Y : ROW_Y0;
+}
 
 const char* const kShortNames[feed::FIELD_COUNT] = {
     "t",    "up",   "cpu",  "ctmp", "cclk", "cnam",
@@ -37,8 +46,9 @@ const char* const kShortNames[feed::FIELD_COUNT] = {
     "rmu",  "rmt",  "ndn",  "nup",  "drd",  "dwr"};
 
 void drawRowText(int row, const char* text, uint16_t color) {
-  const int y = PAGE_Y + (ROW_Y0 - PAGE_Y) + row * ROW_DY;
-  tft.fillRect(PAGE_X, y, PAGE_W, ROW_DY, C_BG);
+  const int dy = rowDy();
+  const int y = rowY0() + row * dy;
+  tft.fillRect(PAGE_X, y, PAGE_W, dy, C_BG);
   if (text == nullptr || text[0] == '\0') return;
 
   char buf[MAX_COLS + 1];
@@ -49,18 +59,19 @@ void drawRowText(int row, const char* text, uint16_t color) {
 
   tft.setTextDatum(TL_DATUM);
   tft.setTextWrap(false);
+  const int textY = y - uiYOffset(tft, Face::Small);
   char* space = (buf[0] != ' ') ? std::strchr(buf, ' ') : nullptr;
   if (space != nullptr) {
     *space = '\0';
     tft.setTextColor(C_YELLOW, C_BG);
-    tft.drawString(buf, ROW_X, y, 1);
-    const int xRest = ROW_X + static_cast<int>(space - buf) * 6;
+    uiDrawString(tft, buf, ROW_X, textY, Face::Small);
+    const int xRest = ROW_X + uiTextWidth(tft, buf, Face::Small);
     *space = ' ';
     tft.setTextColor(color, C_BG);
-    tft.drawString(space, xRest, y, 1);
+    uiDrawString(tft, space, xRest, textY, Face::Small);
   } else {
     tft.setTextColor(buf[0] != ' ' ? C_YELLOW : color, C_BG);
-    tft.drawString(buf, ROW_X, y, 1);
+    uiDrawString(tft, buf, ROW_X, textY, Face::Small);
   }
 }
 
@@ -89,16 +100,18 @@ uint16_t verdictColor(feed::Verdict v) {
 }
 
 void drawVerdictRow(int row, const feed::Diag& d) {
-  const int y = ROW_Y0 + row * ROW_DY;
-  tft.fillRect(PAGE_X, y, PAGE_W, ROW_DY, C_BG);
+  const int dy = rowDy();
+  const int y = rowY0() + row * dy;
+  tft.fillRect(PAGE_X, y, PAGE_W, dy, C_BG);
   tft.setTextDatum(TL_DATUM);
   tft.setTextWrap(false);
+  const int textY = y - uiYOffset(tft, Face::Small);
 
   int x = ROW_X;
   const char* prefix = "VERDICT ";
   tft.setTextColor(C_YELLOW, C_BG);
-  tft.drawString(prefix, x, y, 1);
-  x += static_cast<int>(std::strlen(prefix)) * 6;
+  uiDrawString(tft, prefix, x, textY, Face::Small);
+  x += uiTextWidth(tft, prefix, Face::Small);
 
   struct Item {
     const char* label;
@@ -110,19 +123,20 @@ void drawVerdictRow(int row, const feed::Diag& d) {
       {"O=", feed::verdictOrder(d)},
       {"E=", feed::verdictErrors(d)},
   };
+  const int spaceW = uiTextWidth(tft, " ", Face::Small);
   for (int i = 0; i < 4; ++i) {
     tft.setTextColor(C_INK, C_BG);
-    tft.drawString(items[i].label, x, y, 1);
-    x += static_cast<int>(std::strlen(items[i].label)) * 6;
+    uiDrawString(tft, items[i].label, x, textY, Face::Small);
+    x += uiTextWidth(tft, items[i].label, Face::Small);
 
     const char* w = verdictWord(items[i].v);
     tft.setTextColor(verdictColor(items[i].v), C_BG);
-    tft.drawString(w, x, y, 1);
-    x += static_cast<int>(std::strlen(w)) * 6;
+    uiDrawString(tft, w, x, textY, Face::Small);
+    x += uiTextWidth(tft, w, Face::Small);
 
     if (i < 3) {
-      tft.drawString(" ", x, y, 1);
-      x += 6;
+      uiDrawString(tft, " ", x, textY, Face::Small);
+      x += spaceW;
     }
   }
 }

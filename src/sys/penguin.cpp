@@ -3,6 +3,9 @@
 #include <cmath>
 #include <cstdio>
 
+#include "../ui_icons.h"
+#include "../ui_text.h"
+
 namespace sysv {
 namespace {
 
@@ -180,11 +183,11 @@ void drawPenguin(TFT_eSprite& s, const PenguinFx& fx, uint32_t nowMs) {
   s.drawTriangle(cx - 8, cy + 10, cx + 8, cy + 10, cx, cy + 20, C_OUTLINE);
 
   // 10. Badge
-  s.fillRoundRect(cx + 12, cy + 28, 40, 20, 6, C_OUTLINE);
-  s.drawRoundRect(cx + 12, cy + 28, 40, 20, 6, C_FACE);
+  s.fillSmoothRoundRect(cx + 12, cy + 28, 40, 20, 6, C_OUTLINE, C_FACE);
+  uiRoundRect(s, cx + 12, cy + 28, 40, 20, 6, C_FACE, C_OUTLINE);
   s.setTextDatum(MC_DATUM);
   s.setTextColor(C_FACE, C_OUTLINE);
-  s.drawString("</>", cx + 32, cy + 38, 2);
+  uiDrawString(s, "</>", cx + 32, cy + 38, Face::Body);
 
   // 11. Effects
   if (fx.mood == pet::Mood::Cooking || fx.mood == pet::Mood::Meltdown) {
@@ -200,7 +203,7 @@ void drawPenguin(TFT_eSprite& s, const PenguinFx& fx, uint32_t nowMs) {
     const int32_t zy = cy - 36 - static_cast<int32_t>((nowMs % 2000) / 200);
     s.setTextDatum(TL_DATUM);
     s.setTextColor(C_MUTED, C_PANEL);
-    s.drawString("z", cx + 40, zy, 2);
+    uiDrawString(s, "z", cx + 40, zy, Face::Body);
   }
 
   if (fx.delta != 0 && fx.deltaAgeMs < 1500) {
@@ -212,22 +215,22 @@ void drawPenguin(TFT_eSprite& s, const PenguinFx& fx, uint32_t nowMs) {
     }
     s.setTextDatum(MC_DATUM);
     s.setTextColor(fx.delta > 0 ? C_PLUS : C_MINUS, C_PANEL);
-    s.drawString(buf, cx + 44, cy - 44 - static_cast<int32_t>(fx.deltaAgeMs / 150), 2);
+    uiDrawString(s, buf, cx + 44, cy - 44 - static_cast<int32_t>(fx.deltaAgeMs / 150), Face::Body);
   }
 
   // 12. Mood label
   s.fillRect(4, 4, 3, 12, C_YELLOW);
   s.setTextDatum(TL_DATUM);
   s.setTextColor(C_INK, C_PANEL);
-  s.drawString(pet::moodWord(fx.mood), 12, 5, 2);
+  uiDrawString(s, pet::moodWord(fx.mood), 12, 5, Face::Body);
 
   // 13. Rank
   if (fx.rank != nullptr && fx.rank[0] != '\0') {
-    const int32_t w = s.textWidth(fx.rank, 2);
-    s.drawRoundRect(150 - w, 3, w + 8, 16, 3, C_YELLOW);
+    const int32_t w = uiTextWidth(s, fx.rank, Face::Body);
+    uiRoundRect(s, 150 - w, 3, w + 8, 16, 3, C_YELLOW, C_PANEL);
     s.setTextDatum(TR_DATUM);
     s.setTextColor(C_YELLOW, C_PANEL);
-    s.drawString(fx.rank, 154, 4, 2);
+    uiDrawString(s, fx.rank, 154, 4, Face::Body);
   }
 }
 }  // namespace sysv

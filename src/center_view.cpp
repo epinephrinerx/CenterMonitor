@@ -8,6 +8,8 @@
 #include "controls.h"
 #include "sys/pet_view.h"
 #include "sys/ui.h"
+#include "ui_icons.h"
+#include "ui_text.h"
 
 extern TFT_eSPI tft;
 
@@ -36,7 +38,7 @@ struct Drawn {
   char clock[8];
   uint32_t sysHead, sys[4], aiHead, ai[AI_ROWS], alert;
   uint32_t petAt, updateAt, alertAt, aiPageAt;
-  uint8_t alertIdx, alertCount, aiPage, alertLines;
+  uint8_t alertIdx, alertCount, aiPage;
   uint8_t aiMode[AI_ROWS];  // 0 = bars, 1 = err text, 2 = row needs a clear
   bool started;
 };
@@ -58,24 +60,20 @@ bool dirty(uint32_t& slot, uint32_t key, bool full) {
 }
 
 // ---------- header ----------
-void drawRotateIcon() {
+void drawRotateBtn() {
   const int x = rotateBtnX(tft.width());
   const int cx = x + BTN_W / 2, cy = HEADER_H / 2;
-  tft.drawRoundRect(x, BTN_Y, BTN_W, BTN_H, 4, TFT_DARKGREY);
-  tft.drawCircle(cx, cy, 6, TFT_WHITE);
-  tft.fillRect(cx + 1, cy - 7, 7, 7, TFT_BLACK);
-  tft.fillTriangle(cx + 1, cy - 7, cx + 7, cy - 7, cx + 5, cy - 1, TFT_WHITE);
+  constexpr uint16_t track = 0x298A;
+  uiHeaderButton(tft, x, BTN_Y, BTN_W, BTN_H, track, TFT_DARKGREY, TFT_BLACK);
+  uiRotateIcon(tft, cx, cy, TFT_WHITE, track);
 }
 
 void drawHeader(const char* clock) {
   tft.setTextDatum(ML_DATUM);
   tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.drawString("CenterMonitor", 30, HEADER_H / 2, 2);
-  tft.drawLine(5, 13, 12, 6, TFT_WHITE);
-  tft.drawLine(12, 6, 19, 13, TFT_WHITE);
-  tft.drawRect(7, 12, 11, 10, TFT_WHITE);
-  tft.fillRect(11, 16, 3, 6, TFT_BLACK);
-  drawRotateIcon();
+  uiDrawString(tft, "CenterMonitor", 30, HEADER_H / 2, Face::Body);
+  uiHomeIcon(tft, 0, TFT_WHITE, TFT_BLACK);
+  drawRotateBtn();
   tft.drawFastHLine(0, HEADER_H, tft.width(), TFT_DARKGREY);
   (void)clock;
 }
@@ -85,7 +83,7 @@ void drawClock(const char* clock) {
   tft.fillRect(x, 0, tft.width() - x, HEADER_H, TFT_BLACK);
   tft.setTextDatum(MR_DATUM);
   tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.drawString(clock, tft.width() - 6, HEADER_H / 2, 2);
+  uiDrawString(tft, clock, tft.width() - 6, HEADER_H / 2, Face::Body);
 }
 
 // ---------- pet ----------
@@ -96,7 +94,7 @@ void drawPet(uint32_t now, bool full) {
     tft.fillRect(PET_X, PET_Y, PET_W, PET_H, TFT_BLACK);
     tft.setTextDatum(MC_DATUM);
     tft.setTextColor(C_GREY, TFT_BLACK);
-    tft.drawString("MEM", PET_X + PET_W / 2, PET_Y + PET_H / 2, 2);
+    uiDrawString(tft, "MEM", PET_X + PET_W / 2, PET_Y + PET_H / 2, Face::Body);
     return;
   }
   sysv::petViewDraw(*s, now);
@@ -145,17 +143,17 @@ struct SysRow {
 void drawSysRow(int i, const SysRow& r, bool grey) {
   const int y = SYS_ROW_Y + i * SYS_ROW_H;
   const uint16_t ink = grey ? C_GREY : TFT_WHITE;
-  tft.setTextColor(ink, TFT_BLACK);
+  tft.setTextColor(ink, TFT_BLACK, true);
   tft.setTextDatum(TL_DATUM);
   tft.setTextPadding(0);
-  tft.drawString(r.label, 112, y + 2, 2);
+  uiDrawString(tft, r.label, 112, y + 2, Face::Body);
   tft.setTextDatum(TR_DATUM);
   if (r.temp[0]) {
     tft.setTextPadding(34);
-    tft.drawString(r.temp, 175, y + 2, 2);
+    uiDrawString(tft, r.temp, 175, y + 2, Face::Body);
   }
   tft.setTextPadding(r.pad);
-  tft.drawString(r.value, 215, y + 2, 2);
+  uiDrawString(tft, r.value, 215, y + 2, Face::Body);
   tft.setTextPadding(0);
   drawBar(220, y + 6, 98, 8, r.pct, grey ? C_GREY : loadColor(r.pct));
 }
@@ -174,22 +172,22 @@ void makeLoadRow(SysRow& r, const char* label, int32_t temp, int32_t load) {
 void makeMemRow(SysRow& r, const char* label, float used, float total) {
   r.label = label;
   r.temp[0] = '\0';
-  r.pad = 215 - (112 + tft.textWidth(label, 2)) - 3;
+  r.pad = 215 - (112 + uiTextWidth(tft, label, Face::Body)) - 3;
   if (isnan(used) || isnan(total) || total <= 0.0f) {
     strlcpy(r.value, "--", sizeof r.value);
     r.pct = -1;
     return;
   }
   char u[10], t[10];
-  const int limit = 215 - (112 + tft.textWidth(label, 2)) - 3;
+  const int limit = r.pad;
   fmtGb(u, sizeof u, used, false);
   fmtGb(t, sizeof t, total, true);
   snprintf(r.value, sizeof r.value, "%s/%sG", u, t);
-  if (tft.textWidth(r.value, 2) > limit) {
+  if (uiTextWidth(tft, r.value, Face::Body) > limit) {
     snprintf(u, sizeof u, "%.0f", used);
     snprintf(r.value, sizeof r.value, "%s/%sG", u, t);
   }
-  if (tft.textWidth(r.value, 2) > limit) {
+  if (uiTextWidth(tft, r.value, Face::Body) > limit) {
     snprintf(t, sizeof t, "%.0f", total);
     snprintf(r.value, sizeof r.value, "%s/%sG", u, t);
   }
@@ -202,13 +200,15 @@ void drawSystem(const CenterIn& in, bool full) {
   const char* status = in.sys == Src::None ? "waiting" : (lost ? "lost" : "");
   uint32_t hk = mixStr(SEED, status);
   if (dirty(dr.sysHead, hk, full)) {
-    tft.fillRect(SYS_X, SYS_HEAD_Y, SYS_R - SYS_X + 1, 9, TFT_BLACK);
+    const int headH = uiFontHeight(tft, Face::Small);
+    const int maxH = SYS_ROW_Y - SYS_HEAD_Y + 2;
+    tft.fillRect(SYS_X, SYS_HEAD_Y, SYS_R - SYS_X + 1, headH < maxH ? headH : maxH, TFT_BLACK);
     tft.setTextDatum(TL_DATUM);
     tft.setTextColor(TFT_CYAN, TFT_BLACK);
-    tft.drawString("SystemMonitor", 112, SYS_HEAD_Y, 1);
+    uiDrawString(tft, "SystemMonitor", 112, SYS_HEAD_Y, Face::Small);
     tft.setTextDatum(TR_DATUM);
     tft.setTextColor(C_GREY, TFT_BLACK);
-    tft.drawString(status, SYS_R - 1, SYS_HEAD_Y, 1);
+    uiDrawString(tft, status, SYS_R - 1, SYS_HEAD_Y, Face::Small);
   }
   SysRow rows[4];
   const feed::Live* l = in.live;
@@ -224,8 +224,8 @@ void drawSystem(const CenterIn& in, bool full) {
 }
 
 // ---------- AIMonitor ----------
-void fitTo(char* text, int maxW, uint8_t font) {
-  while (strlen(text) > 1 && tft.textWidth(text, font) > maxW) text[strlen(text) - 1] = '\0';
+void fitTo(char* text, int maxW, Face f) {
+  while (strlen(text) > 1 && uiTextWidth(tft, text, f) > maxW) text[strlen(text) - 1] = '\0';
 }
 
 struct Win {
@@ -252,15 +252,15 @@ Win windowOf(const aiv::Provider& p, uint8_t cat) {
 
 void drawWinBar(int y, const Win& w, bool grey, int labelX, const char* label, int barX, int pctRight) {
   tft.setTextDatum(TL_DATUM);
-  tft.setTextColor(grey ? C_GREY : TFT_WHITE, TFT_BLACK);
-  tft.drawString(label, labelX, y, 1);
+  tft.setTextColor(grey ? C_GREY : TFT_WHITE, TFT_BLACK, true);
+  uiDrawString(tft, label, labelX, y, Face::Small);
   const bool ok = w.has && w.hasPct;
   drawBar(barX, y, 52, 8, ok ? w.pct : -1, grey ? C_GREY : aiv::severityColor(w.sev));
   char t[8] = "--";
   if (ok) snprintf(t, sizeof t, "%d%%", w.pct);
   tft.setTextDatum(TR_DATUM);
   tft.setTextPadding(26);
-  tft.drawString(t, pctRight, y, 1);
+  uiDrawString(tft, t, pctRight, y, Face::Small);
   tft.setTextPadding(0);
 }
 
@@ -283,7 +283,9 @@ void drawAiRow(int slot, const aiv::Provider* p, bool lost) {
   const bool grey = lost || p->stale;
   const uint8_t want = p->err[0] ? 1 : 0;
   if (mode != want) {
-    tft.fillRect(AI_X, mode == 2 ? y : y + 20, AI_R - AI_X + 1, mode == 2 ? AI_ROW_H : 10, TFT_BLACK);
+    const int clearY = mode == 2 ? y : y + 18;
+    const int clearH = mode == 2 ? AI_ROW_H : uiFontHeight(tft, Face::Small);
+    tft.fillRect(AI_X, clearY, AI_R - AI_X + 1, clearH, TFT_BLACK);
     mode = want;
   }
   if (logoOk) {
@@ -293,45 +295,48 @@ void drawAiRow(int slot, const aiv::Provider* p, bool lost) {
     logoSpr.pushSprite(112, y);
   }
   int nameR = AI_R - 1;
-  const int staleW = tft.textWidth("stale", 1);
+  const int staleW = uiTextWidth(tft, "stale", Face::Small);
+  const int smallH = uiFontHeight(tft, Face::Small);
   tft.setTextPadding(0);
   if (p->stale) {
-    tft.setTextColor(C_GREY, TFT_BLACK);
+    tft.setTextColor(C_GREY, TFT_BLACK, true);
     tft.setTextDatum(TR_DATUM);
-    tft.drawString("stale", AI_R - 1, y + 4, 1);
+    uiDrawString(tft, "stale", AI_R - 1, y + 4, Face::Small);
     nameR -= staleW + 4;
   } else {
-    tft.fillRect(AI_R - staleW - 4, y + 4, staleW + 4, 8, TFT_BLACK);
+    tft.fillRect(AI_R - staleW - 4, y + 4, staleW + 4, smallH, TFT_BLACK);
   }
-  char name[sizeof p->name];
-  strlcpy(name, p->name, sizeof name);
-  fitTo(name, nameR - 130, 2);
-  tft.setTextDatum(TL_DATUM);
-  tft.setTextColor(grey ? C_GREY : TFT_WHITE, TFT_BLACK);
-  tft.setTextPadding(nameR - 130);
-  tft.drawString(name, 130, y, 2);
-  tft.setTextPadding(0);
-
   const int y2 = y + 20;
   if (p->err[0]) {
     char e[sizeof p->err];
     strlcpy(e, p->err, sizeof e);
-    fitTo(e, AI_R - 112, 1);
+    fitTo(e, AI_R - 112, Face::Small);
+    tft.setTextDatum(TL_DATUM);
     tft.setTextColor(C_GREY, TFT_BLACK);
     tft.setTextPadding(AI_R - 112);
-    tft.drawString(e, 112, y2, 1);
+    uiDrawString(tft, e, 112, y2, Face::Small);
     tft.setTextPadding(0);
-    return;
+  } else {
+    drawWinBar(y2, windowOf(*p, 0), grey, 112, "S", 120, 197);
+    const int wX = 214 - uiTextWidth(tft, "W", Face::Small) - 1;
+    drawWinBar(y2, windowOf(*p, 1), grey, wX, "W", 214, 291);
   }
-  drawWinBar(y2, windowOf(*p, 0), grey, 112, "S", 120, 197);
-  drawWinBar(y2, windowOf(*p, 1), grey, 206, "W", 214, 291);
+
+  char name[sizeof p->name];
+  strlcpy(name, p->name, sizeof name);
+  fitTo(name, nameR - 130, Face::Body);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextColor(grey ? C_GREY : TFT_WHITE, TFT_BLACK);
+  tft.setTextPadding(nameR - 130);
+  uiDrawString(tft, name, 130, y, Face::Body);
+  tft.setTextPadding(0);
 }
 
 void drawAiCenter(const char* text) {
   tft.fillRect(AI_X, AI_ROW_Y, AI_R - AI_X + 1, AI_ROW_H * AI_ROWS, TFT_BLACK);
   tft.setTextDatum(MC_DATUM);
   tft.setTextColor(C_GREY, TFT_BLACK);
-  tft.drawString(text, (AI_X + AI_R) / 2, AI_ROW_Y + AI_ROW_H * AI_ROWS / 2, 2);
+  uiDrawString(tft, text, (AI_X + AI_R) / 2, AI_ROW_Y + AI_ROW_H * AI_ROWS / 2, Face::Body);
   for (int i = 0; i < AI_ROWS; i++) dr.aiMode[i] = 2;
 }
 
@@ -361,17 +366,19 @@ void drawAi(const CenterIn& in, bool full) {
   uint32_t hk = mixStr(SEED, status);
   hk = mixInt(hk, pages > 1 ? dr.aiPage * 16 + pages : 0);
   if (dirty(dr.aiHead, hk, full)) {
-    tft.fillRect(AI_X, AI_HEAD_Y, AI_R - AI_X + 1, 9, TFT_BLACK);
+    const int headH = uiFontHeight(tft, Face::Small);
+    const int maxH = AI_ROW_Y - (AI_HEAD_Y - 1);
+    tft.fillRect(AI_X, AI_HEAD_Y - 1, AI_R - AI_X + 1, headH < maxH ? headH : maxH, TFT_BLACK);
     tft.setTextDatum(TL_DATUM);
     tft.setTextColor(TFT_CYAN, TFT_BLACK);
-    tft.drawString("AIMonitor", 112, AI_HEAD_Y, 1);
+    uiDrawString(tft, "AIMonitor", 112, AI_HEAD_Y, Face::Small);
     tft.setTextColor(C_GREY, TFT_BLACK);
-    tft.drawString(status, 112 + tft.textWidth("AIMonitor", 1) + 6, AI_HEAD_Y, 1);
+    uiDrawString(tft, status, 112 + uiTextWidth(tft, "AIMonitor", Face::Small) + 6, AI_HEAD_Y, Face::Small);
     if (pages > 1) {
       char pg[8];
       snprintf(pg, sizeof pg, "%u/%u", dr.aiPage + 1, pages);
       tft.setTextDatum(TR_DATUM);
-      tft.drawString(pg, AI_R - 1, AI_HEAD_Y, 1);
+      uiDrawString(tft, pg, AI_R - 1, AI_HEAD_Y, Face::Small);
     }
   }
   if (!have || count == 0) {
@@ -395,7 +402,7 @@ void drawAi(const CenterIn& in, bool full) {
 constexpr int LINE_LEN = 34;
 char alLines[AL_LINES][LINE_LEN];
 
-int textW(const char* t) { return tft.textWidth(t, 2); }
+int textW(const char* t) { return uiTextWidth(tft, t, Face::Body); }
 
 // ตัดตามคำด้วยฟอนต์ 2; คำที่ยาวเกินความกว้างตัดกลางคำ; เกิน AL_LINES ทิ้ง
 int wrapText(const char* text) {
@@ -466,31 +473,30 @@ void drawAlert(const CenterIn& in, bool full) {
   k = mixInt(k, (count << 8) | (dr.alertIdx << 2) | static_cast<int>(in.led));
   if (!dirty(dr.alert, k, full)) return;
 
-  if (full) tft.drawRoundRect(AL_X, AL_Y, AL_W, AL_H, 6, C_GREY);
+  if (full) uiRoundRect(tft, AL_X, AL_Y, AL_W, AL_H, 6, C_GREY, TFT_BLACK);
   tft.setTextDatum(TL_DATUM);
   tft.setTextColor(ledColor(in.led), TFT_BLACK);
   tft.setTextPadding(56);
-  tft.drawString("Alert", 7, AL_Y + 3, 1);
+  uiDrawString(tft, "Alert", 7, AL_Y + 3, Face::Small);
   if (count > 1) {
     char nm[10];
     snprintf(nm, sizeof nm, "%u/%u", dr.alertIdx + 1, count);
     tft.setTextDatum(TR_DATUM);
     tft.setTextPadding(30);
-    tft.drawString(nm, AL_X + AL_W - 5, AL_Y + 3, 1);
+    uiDrawString(tft, nm, AL_X + AL_W - 5, AL_Y + 3, Face::Small);
   } else {
-    tft.fillRect(AL_X + AL_W - 36, AL_Y + 3, 32, 8, TFT_BLACK);
+    const int clearY = AL_Y + 3 + uiYOffset(tft, Face::Small);
+    const int smallH = uiFontHeight(tft, Face::Small);
+    const int maxH = AL_BODY_Y - clearY;
+    tft.fillRect(AL_X + AL_W - 36, clearY, 32, maxH < smallH ? maxH : smallH, TFT_BLACK);
   }
   const int lines = wrapText(text);
+  const int bodyH = (AL_Y + AL_H - 1) - AL_BODY_Y;
+  tft.fillRect(AL_X + 4, AL_BODY_Y, AL_W - 8, bodyH, TFT_BLACK);
   tft.setTextDatum(TL_DATUM);
   tft.setTextColor(count > 0 ? TFT_WHITE : TFT_LIGHTGREY, TFT_BLACK);
-  tft.setTextPadding(AL_INNER_W);
-  for (int i = 0; i < lines; i++) tft.drawString(alLines[i], 6, AL_BODY_Y + i * AL_LINE_H, 2);
   tft.setTextPadding(0);
-  if (lines < dr.alertLines) {
-    tft.fillRect(AL_X + 4, AL_BODY_Y + lines * AL_LINE_H, AL_W - 8,
-                 (dr.alertLines - lines) * AL_LINE_H, TFT_BLACK);
-  }
-  dr.alertLines = lines;
+  for (int i = 0; i < lines; i++) uiDrawString(tft, alLines[i], 6, AL_BODY_Y + i * AL_LINE_H, Face::Body);
 }
 
 }  // namespace
@@ -502,7 +508,10 @@ void centerEnter() {
 }
 
 void centerLeave() {
-  if (logoOk) logoSpr.deleteSprite();
+  if (logoOk) {
+    uiRelease(logoSpr);
+    logoSpr.deleteSprite();
+  }
   logoOk = false;
 }
 

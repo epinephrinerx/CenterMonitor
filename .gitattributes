@@ -1,0 +1,2 @@
+src/fonts/*.h text eol=lf
+*.ttf binary

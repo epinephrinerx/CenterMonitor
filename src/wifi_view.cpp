@@ -3,6 +3,8 @@
 #include <TFT_eSPI.h>
 #include <cstring>
 #include "controls.h"
+#include "ui_icons.h"
+#include "ui_text.h"
 
 extern TFT_eSPI tft;
 
@@ -14,17 +16,17 @@ void row(unsigned slot, int y, const char* text, bool full) {
   strlcpy(drawn[slot], text, sizeof drawn[slot]);
   char fitted[96]; strlcpy(fitted, text, sizeof fitted);
   size_t n = strlen(fitted);
-  while (n && tft.textWidth(fitted, 2) > 304) fitted[--n] = 0;
-  tft.fillRect(8, y, 304, 18, TFT_BLACK);
+  while (n && uiTextWidth(tft, fitted, Face::Body) > 304) fitted[--n] = 0;
+  tft.fillRect(8, y, 304, uiFontHeight(tft, Face::Body), TFT_BLACK);
   tft.setTextDatum(TL_DATUM); tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.drawString(fitted, 8, y, 2);
+  uiDrawString(tft, fitted, 8, y, Face::Body);
 }
 
 void button(int x, int w, const char* label) {
-  tft.fillRoundRect(x, 190, w, 43, 6, TFT_BLACK);
-  tft.drawRoundRect(x, 190, w, 43, 6, TFT_DARKGREY);
+  tft.fillSmoothRoundRect(x, 190, w, 43, 6, TFT_BLACK, TFT_BLACK);
+  uiRoundRect(tft, x, 190, w, 43, 6, TFT_DARKGREY, TFT_BLACK);
   tft.setTextDatum(MC_DATUM); tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.drawString(label, x + w / 2, 211, 2);
+  uiDrawString(tft, label, x + w / 2, 211, Face::Body);
 }
 
 void start(bool full) {
@@ -48,14 +50,12 @@ void wifiDraw(wifictl::State state, const char* ssid, const char* ip, int rssi,
   start(full);
   if (full) {
     tft.setTextDatum(ML_DATUM); tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    tft.drawString("WiFi", 30, HEADER_H / 2, 2);
-    tft.drawLine(5, 13, 12, 6, TFT_WHITE); tft.drawLine(12, 6, 19, 13, TFT_WHITE);
-    tft.drawRect(7, 12, 11, 10, TFT_WHITE); tft.fillRect(11, 16, 3, 6, TFT_BLACK);
+    uiDrawString(tft, "WiFi", 30, HEADER_H / 2, Face::Body);
+    uiHomeIcon(tft, 0, TFT_WHITE, TFT_BLACK);
     const int x = rotateBtnX(tft.width()), cx = x + BTN_W / 2, cy = HEADER_H / 2;
-    tft.drawRoundRect(x, BTN_Y, BTN_W, BTN_H, 4, TFT_DARKGREY);
-    tft.drawCircle(cx, cy, 6, TFT_WHITE);
-    tft.fillRect(cx + 1, cy - 7, 7, 7, TFT_BLACK);
-    tft.fillTriangle(cx + 1, cy - 7, cx + 7, cy - 7, cx + 5, cy - 1, TFT_WHITE);
+    constexpr uint16_t track = 0x298A;
+    uiHeaderButton(tft, x, BTN_Y, BTN_W, BTN_H, track, TFT_DARKGREY, TFT_BLACK);
+    uiRotateIcon(tft, cx, cy, TFT_WHITE, track);
     tft.drawFastHLine(0, HEADER_H, tft.width(), TFT_DARKGREY);
     button(8, 148, "Setup mode");
   }
@@ -63,7 +63,7 @@ void wifiDraw(wifictl::State state, const char* ssid, const char* ip, int rssi,
     strlcpy(drawn[6], clock, sizeof drawn[6]);
     tft.fillRect(tft.width() - CLOCK_W - 10, 0, CLOCK_W + 10, HEADER_H, TFT_BLACK);
     tft.setTextDatum(MR_DATUM); tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    tft.drawString(clock, tft.width() - 6, HEADER_H / 2, 2);
+    uiDrawString(tft, clock, tft.width() - 6, HEADER_H / 2, Face::Body);
   }
   char value[96];
   snprintf(value, sizeof value, "Status  %s", stateText(state)); row(0, 36, value, full);

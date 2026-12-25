@@ -35,3 +35,11 @@ Install Python 3.11+, PlatformIO, bridge dependencies (`pip install -r tools/bri
 Run the installer as administrator, leave the board port on **Auto (detect)** (or choose a specific COM port), and select the optional firmware flash task. Close SystemMonitor/AIMonitor serial apps using that port first. The finish page reports the TCP endpoints for each monitor. Upgrading from 0.1.0 removes the old com0com pairs and, if the old installer installed it, com0com itself (best effort; failures are shown on the finish page).
 
 Right-click the tray icon for **Flash firmware…** or **Settings…** (including **Start with Windows**). Flash accepts the bundled firmware folder or a single application `.bin`; it does not erase NVS. A standalone `CenterMonitorBridge.exe --flash --port COM5` starts flashing and waits for you to close the result window. Uninstall removes startup registration and shared defaults, cleans any leftover com0com from 0.1.0, and preserves `%APPDATA%\CenterMonitor`.
+
+## Fonts
+
+UI fonts are anti-aliased VLW headers generated from [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1) (`assets/fonts/OFL.txt`, SIL Open Font License 1.1). Regenerate `src/fonts/*.h` from `tools/fonts/fonts.json` with:
+
+```
+uv run --no-project --python 3.12 --with-requirements tools/fonts/requirements.txt python tools/fonts/make_vlw.py --manifest tools/fonts/fonts.json --out src/fonts
+```

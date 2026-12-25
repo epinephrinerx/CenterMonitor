@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include "../ui_icons.h"
+#include "../ui_text.h"
 #include "diag_view.h"
 #include "feed.h"
 #include "fmt.h"
@@ -95,12 +97,13 @@ void drawMemMarker(const Area& a) {
   tft.fillRect(a.x, a.y, a.w, a.h, C_BG);
   tft.setTextDatum(MC_DATUM);
   tft.setTextColor(TFT_RED, C_BG);
-  tft.drawString("MEM", a.x + a.w / 2, a.y + a.h / 2, 2);
+  uiDrawString(tft, "MEM", a.x + a.w / 2, a.y + a.h / 2, Face::Body);
 }
 
 bool allocArea(TFT_eSprite& s, const Area& a, uint8_t depth, const char* name) {
   s.setColorDepth(depth);
   if (s.createSprite(a.w, a.h) != nullptr) return true;
+  uiRelease(s);
   s.deleteSprite();
   s.setColorDepth(8);
   if (s.createSprite(a.w, a.h) != nullptr) return true;
@@ -121,68 +124,22 @@ void drawHazard() {
   }
 }
 
-// Rotate arrow: an almost-full arc with a clockwise arrowhead (AIMonitor's
-// drawRotateIcon, recoloured for the header button).
-void drawRotateIcon(TFT_eSprite& s, int cx, int cy, uint16_t color,
-                    uint16_t bg) {
-  constexpr int r = 7;
-  constexpr uint32_t END_ANGLE = 320;  // TFT_eSPI: 0° = 6 o'clock, clockwise
-  s.drawSmoothArc(cx, cy, r, r - 2, 40, END_ANGLE, color, bg, false);
-
-  const float a = static_cast<float>(END_ANGLE) * DEG_TO_RAD;
-  const int tipX = cx - static_cast<int>(lroundf(r * sinf(a))) + 1;
-  const int tipY = cy + static_cast<int>(lroundf(r * cosf(a)));
-  const int dx = static_cast<int>(lroundf(-cosf(a) * 4.0f));
-  const int dy = static_cast<int>(lroundf(-sinf(a) * 4.0f));
-  const int nx = -dy;
-  const int ny = dx;
-  s.fillTriangle(tipX + dx, tipY + dy, tipX + nx, tipY + ny, tipX - nx,
-                 tipY - ny, color);
-}
-
 void drawHeader() {
   if (!okHead) return;
   TFT_eSprite& s = sHead;
   s.fillSprite(C_BG);
   s.setTextWrap(false);
 
-  s.drawLine(5, 10, 12, 3, C_YELLOW);
-  s.drawLine(12, 3, 19, 10, C_YELLOW);
-  s.drawRect(7, 9, 11, 10, C_YELLOW);
-  s.fillRect(11, 13, 3, 6, C_BG);
+  uiHomeIcon(s, -3, C_YELLOW, C_BG);
 
-  s.fillRect(26, 2, 47, 20, C_YELLOW);
-  s.setTextDatum(MC_DATUM);
-  s.setTextColor(TFT_BLACK, C_YELLOW);
-  s.drawString("sys//pet", 49, 12, 1);
-
+  // Group by Face (Title -> Small -> Body) to minimize font switches (§11.30).
   char aura[16];
   feed::fmtThousands(g_hud.aura, aura, sizeof aura);
-  if (AURA_X + s.textWidth(aura, 4) > AURA_MAX_RIGHT) std::strcpy(aura, "--");
-  const int numW = s.textWidth(aura, 4);
+  if (AURA_X + uiTextWidth(s, aura, Face::Title) > AURA_MAX_RIGHT) std::strcpy(aura, "--");
+  const int numW = uiTextWidth(s, aura, Face::Title);
   s.setTextDatum(ML_DATUM);
   s.setTextColor(C_INK, C_BG);
-  s.drawString(aura, AURA_X, 12, 4);
-
-  char lv[16];
-  if (g_hud.level > 0) std::snprintf(lv, sizeof lv, "Lv%d", g_hud.level);
-  else std::strcpy(lv, "Lv-");
-  const int labelW = s.textWidth("AURA", 1) > s.textWidth(lv, 1)
-                         ? s.textWidth("AURA", 1)
-                         : s.textWidth(lv, 1);
-  if (AURA_X + numW + 3 + labelW <= AURA_MAX_RIGHT) {
-    const int lx = AURA_X + numW + 3;
-    s.setTextDatum(TL_DATUM);
-    s.setTextColor(C_YELLOW, C_BG);
-    s.drawString("AURA", lx, 2, 1);
-    s.drawString(lv, lx, 12, 1);
-  }
-
-  // Rotate button, drawn after AURA so it stays on top if AURA runs long.
-  s.fillRoundRect(A_BTN.x, A_BTN.y, A_BTN.w, A_BTN.h, 4, C_TRACK);
-  s.drawRoundRect(A_BTN.x, A_BTN.y, A_BTN.w, A_BTN.h, 4, C_YELLOW);
-  drawRotateIcon(s, A_BTN.x + A_BTN.w / 2, A_BTN.y + A_BTN.h / 2, C_YELLOW,
-                 C_TRACK);
+  uiDrawString(s, aura, AURA_X, 12, Face::Title);
 
   char hhmm[12];
   char ss[4];
@@ -194,69 +151,96 @@ void drawHeader() {
   }
   s.setTextDatum(MR_DATUM);
   s.setTextColor(C_INK, C_BG);
-  s.drawString(hhmm, 298, 12, 4);
+  uiDrawString(s, hhmm, 298, 12, Face::Title);
+
+  // Rotate button, drawn after AURA so it stays on top if AURA runs long.
+  uiHeaderButton(s, A_BTN.x, A_BTN.y, A_BTN.w, A_BTN.h, C_TRACK, C_YELLOW, C_BG);
+  uiRotateIcon(s, A_BTN.x + A_BTN.w / 2, A_BTN.y + A_BTN.h / 2, C_YELLOW, C_TRACK);
+
+  s.fillRect(26, 2, 47, 20, C_YELLOW);
+  s.setTextDatum(MC_DATUM);
+  s.setTextColor(TFT_BLACK, C_YELLOW);
+  uiDrawString(s, "sys//pet", 49, 12, Face::Small);
+
+  char lv[16];
+  if (g_hud.level > 0) std::snprintf(lv, sizeof lv, "Lv%d", g_hud.level);
+  else std::strcpy(lv, "Lv-");
+  const int labelW = uiTextWidth(s, "AURA", Face::Small) > uiTextWidth(s, lv, Face::Small)
+                         ? uiTextWidth(s, "AURA", Face::Small)
+                         : uiTextWidth(s, lv, Face::Small);
+  if (AURA_X + numW + 3 + labelW <= AURA_MAX_RIGHT) {
+    const int lx = AURA_X + numW + 3;
+    s.setTextDatum(TL_DATUM);
+    s.setTextColor(C_YELLOW, C_BG);
+    uiDrawString(s, "AURA", lx, 2, Face::Small);
+    uiDrawString(s, lv, lx, 12, Face::Small);
+  }
+
   s.setTextDatum(BL_DATUM);
   s.setTextColor(C_MUTED, C_BG);
-  s.drawString(ss, 301, 22, 2);
+  uiDrawString(s, ss, 301, 22, Face::Body);
 
   s.pushSprite(A_HEAD.x, A_HEAD.y);
 }
 
-// One CPU/GPU block of the status panel. `y` is the line 1 label top (§6.3a).
-void drawBlock(TFT_eSprite& s, int y, const char* label, const char* name,
-               int32_t temp, const char* aux, uint16_t auxColor, int32_t load,
-               bool lost) {
-  const uint16_t cInk = lost ? C_MUTED : C_INK;
-  const uint16_t cYel = lost ? C_MUTED : C_YELLOW;
-
-  // 1. Line 1: label + short name
-  s.setTextDatum(TL_DATUM);
-  s.setTextColor(cYel);
-  s.drawString(label, 4, y, 2);
-  s.setTextColor(C_MUTED);
-  s.drawString(name, 4 + s.textWidth(label, 2) + 4, y + 6, 1);
-
-  // 2. Line 2 digits (font 4, transparent)
+// Prepared CPU/GPU block data for multi-block face-grouped drawing (§11.30).
+struct BlockDraw {
+  int y;
+  const char* label;
+  const char* name;
   char tempTxt[16];
-  feed::fmtInt(temp, tempTxt, sizeof tempTxt);
-  s.setTextDatum(TL_DATUM);
-  s.setTextColor(cInk);
-  s.drawString(tempTxt, 4, y + 15, 4);
-
   char loadTxt[16];
-  feed::fmtInt(load, loadTxt, sizeof loadTxt);
+  const char* aux;
+  uint16_t auxColor;
+  int32_t load;
+  int tempW;
+  int loadLeft;
+  int labelW;
+};
+
+void drawBlockTitle(TFT_eSprite& s, BlockDraw& b, uint16_t cInk) {
+  s.setTextColor(cInk, C_PANEL);
+  s.setTextDatum(TL_DATUM);
+  uiDrawString(s, b.tempTxt, 4, b.y + 15, Face::Title);
+  b.tempW = uiTextWidth(s, b.tempTxt, Face::Title);
   s.setTextDatum(TR_DATUM);
-  s.setTextColor(cInk);
-  s.drawString(loadTxt, 144, y + 15, 4);
+  uiDrawString(s, b.loadTxt, 144, b.y + 15, Face::Title);
+  b.loadLeft = 144 - uiTextWidth(s, b.loadTxt, Face::Title);
+}
 
-  // 3. Units (font 2, transparent) and clock/power (font 1, transparent)
-  if (std::strcmp(tempTxt, "--") != 0) {
-    const int degX = 4 + s.textWidth(tempTxt, 4) + 5;
-    s.fillCircle(degX + 2, y + 22, 2, cInk);
-    s.setTextDatum(TL_DATUM);
-    s.setTextColor(cInk);
-    s.drawString("C", degX + 5, y + 18, 2);
+void drawBlockBody(TFT_eSprite& s, BlockDraw& b, uint16_t cInk, uint16_t cYel) {
+  s.setTextDatum(TL_DATUM);
+  s.setTextColor(cYel, C_PANEL);
+  uiDrawString(s, b.label, 4, b.y, Face::Body);
+  b.labelW = uiTextWidth(s, b.label, Face::Body);
+  if (std::strcmp(b.tempTxt, "--") != 0) {
+    const int degX = 4 + b.tempW + 5;
+    s.fillSmoothCircle(degX + 2, b.y + 22, 2, cInk, C_PANEL);
+    s.setTextColor(cInk, C_PANEL);
+    uiDrawString(s, "C", degX + 5, b.y + 18, Face::Body);
   }
-  if (std::strcmp(loadTxt, "--") != 0) {
-    s.setTextDatum(TL_DATUM);
-    s.setTextColor(cInk);
-    s.drawString("%", 145, y + 18, 2);
+  if (std::strcmp(b.loadTxt, "--") != 0) {
+    s.setTextColor(cInk, C_PANEL);
+    uiDrawString(s, "%", 144, b.y + 18, Face::Body);
   }
+}
 
-  // Clock/power sits TR_DATUM at x 106. Skip if load digits would come within 2 px.
-  const int loadLeft = 144 - s.textWidth(loadTxt, 4);
-  if (loadLeft - 2 >= 106) {
+void drawBlockSmallAndBar(TFT_eSprite& s, const BlockDraw& b) {
+  s.setTextDatum(TL_DATUM);
+  s.setTextColor(C_MUTED, C_PANEL);
+  uiDrawString(s, b.name, 4 + b.labelW + 4, b.y + 6, Face::Small);
+  if (b.loadLeft - 2 >= 106) {
     s.setTextDatum(TR_DATUM);
-    s.setTextColor(auxColor);
-    s.drawString(aux, 106, y + 26, 1);
+    s.setTextColor(b.auxColor, C_PANEL);
+    uiDrawString(s, b.aux, 106, b.y + 26, Face::Small);
   }
 
-  // 4. Bar (h 4, x 4..153)
-  s.fillRect(4, y + 35, 150, 4, C_TRACK);
-  if (load != feed::NO_INT) {
-    const int pct = load < 0 ? 0 : (load > 100 ? 100 : load);
+  // Bar (h 4, x 4..153)
+  s.fillRect(4, b.y + 35, 150, 4, C_TRACK);
+  if (b.load != feed::NO_INT) {
+    const int pct = b.load < 0 ? 0 : (b.load > 100 ? 100 : b.load);
     const int w = pct * 150 / 100;
-    if (w > 0) s.fillRect(4, y + 35, w, 4, pct >= 85 ? C_FILL_HOT : C_FILL);
+    if (w > 0) s.fillRect(4, b.y + 35, w, 4, pct >= 85 ? C_FILL_HOT : C_FILL);
   }
   s.setTextDatum(TL_DATUM);
 }
@@ -264,19 +248,19 @@ void drawBlock(TFT_eSprite& s, int y, const char* label, const char* name,
 void drawMemRow(TFT_eSprite& s, int y, int barY, const char* label,
                 float usedGb, float totalGb, uint16_t cInk) {
   s.setTextDatum(TL_DATUM);
-  s.setTextColor(C_MUTED);
-  s.drawString(label, 4, y, 2);
+  s.setTextColor(C_MUTED, C_PANEL);
+  uiDrawString(s, label, 4, y, Face::Body);
 
   char used[24];
   feed::fmtUsedTotal(usedGb, totalGb, used, sizeof used);
-  s.setTextColor(cInk);
-  s.drawString(used, 46, y, 2);
+  s.setTextColor(cInk, C_PANEL);
+  uiDrawString(s, used, 46, y, Face::Body);
 
   if (std::strcmp(used, "--") != 0) {
-    const int unitX = 46 + s.textWidth(used, 2);
-    if (unitX + s.textWidth(" GB", 2) <= 157) {
-      s.setTextColor(C_MUTED);
-      s.drawString(" GB", unitX, y, 2);
+    const int unitX = 46 + uiTextWidth(s, used, Face::Body);
+    if (unitX + uiTextWidth(s, " GB", Face::Body) <= 157) {
+      s.setTextColor(C_MUTED, C_PANEL);
+      uiDrawString(s, " GB", unitX, y, Face::Body);
     }
   }
 
@@ -298,38 +282,54 @@ void drawStatus() {
   s.setTextWrap(false);
   s.drawRect(0, 0, A_STATUS.w, A_STATUS.h, C_TRACK);
 
+  const uint16_t cYel = lost ? C_MUTED : C_YELLOW;
+
+  char cpuName[24];
+  feed::shortCpuName(g_live.cpu_name, cpuName, sizeof cpuName);
+  char cpuAux[48];
+  feed::fmtFixed(g_live.cpu_clock_ghz, 2, cpuAux, sizeof cpuAux);
+  if (std::strcmp(cpuAux, "--") != 0 && std::strlen(cpuAux) + 1 < sizeof cpuAux)
+    std::strcat(cpuAux, "G");
+  BlockDraw cpu{17, "CPU", cpuName, "", "", cpuAux, lost ? C_MUTED : C_BLUE, g_live.cpu, 0, 0, 0};
+  feed::fmtInt(g_live.cpu_temp, cpu.tempTxt, sizeof cpu.tempTxt);
+  feed::fmtInt(g_live.cpu, cpu.loadTxt, sizeof cpu.loadTxt);
+
+  char gpuName[24];
+  feed::shortGpuName(g_live.gpu_name, gpuName, sizeof gpuName);
+  char gpuAux[48];
+  feed::fmtFixed(g_live.gpu_power_w, 0, gpuAux, sizeof gpuAux);
+  if (std::strcmp(gpuAux, "--") != 0 && std::strlen(gpuAux) + 1 < sizeof gpuAux)
+    std::strcat(gpuAux, "W");
+  BlockDraw gpu{56, "GPU", gpuName, "", "", gpuAux, lost ? C_MUTED : C_MAGENTA, g_live.gpu, 0, 0, 0};
+  feed::fmtInt(g_live.gpu_temp, gpu.tempTxt, sizeof gpu.tempTxt);
+  feed::fmtInt(g_live.gpu, gpu.loadTxt, sizeof gpu.loadTxt);
+
+  // Round 1: Title
+  drawBlockTitle(s, cpu, cInk);
+  drawBlockTitle(s, gpu, cInk);
+
+  // Round 2: Body
   s.fillRect(2, 2, 60, 15, C_YELLOW);
   s.setTextDatum(MC_DATUM);
   s.setTextColor(TFT_BLACK, C_YELLOW);
-  s.drawString("STATUS", 32, 9, 2);
+  uiDrawString(s, "STATUS", 32, 9, Face::Body);
 
   char lv[16];
   if (g_hud.level > 0) std::snprintf(lv, sizeof lv, "Lv.%d", g_hud.level);
   else std::strcpy(lv, "Lv.-");
   s.setTextDatum(MR_DATUM);
   s.setTextColor(cInk, C_PANEL);
-  s.drawString(lv, 154, 10, 2);
+  uiDrawString(s, lv, 154, 10, Face::Body);
   s.drawFastHLine(0, 16, A_STATUS.w, C_YELLOW);
 
-  char name[24];
-  feed::shortCpuName(g_live.cpu_name, name, sizeof name);
-  char aux[48];
-  feed::fmtFixed(g_live.cpu_clock_ghz, 2, aux, sizeof aux);
-  if (std::strcmp(aux, "--") != 0 && std::strlen(aux) + 1 < sizeof aux)
-    std::strcat(aux, "G");
-  drawBlock(s, 17, "CPU", name, g_live.cpu_temp, aux,
-            lost ? C_MUTED : C_BLUE, g_live.cpu, lost);
-
-  feed::shortGpuName(g_live.gpu_name, name, sizeof name);
-  feed::fmtFixed(g_live.gpu_power_w, 0, aux, sizeof aux);
-  if (std::strcmp(aux, "--") != 0 && std::strlen(aux) + 1 < sizeof aux)
-    std::strcat(aux, "W");
-  drawBlock(s, 56, "GPU", name, g_live.gpu_temp, aux,
-            lost ? C_MUTED : C_MAGENTA, g_live.gpu, lost);
-
+  drawBlockBody(s, cpu, cInk, cYel);
+  drawBlockBody(s, gpu, cInk, cYel);
   drawMemRow(s, 96, 113, "RAM", g_live.ram_used_gb, g_live.ram_total_gb, cInk);
-  drawMemRow(s, 118, 135, "VRAM", g_live.vram_used_gb, g_live.vram_total_gb,
-             cInk);
+  drawMemRow(s, 118, 135, "VRAM", g_live.vram_used_gb, g_live.vram_total_gb, cInk);
+
+  // Round 3: Small
+  drawBlockSmallAndBar(s, cpu);
+  drawBlockSmallAndBar(s, gpu);
 
   s.pushSprite(A_STATUS.x, A_STATUS.y);
 }
@@ -353,7 +353,7 @@ void wrapMessage(const char* text) {
     while (p[n] != '\0' && n + 1 < sizeof fit) {
       fit[n] = p[n];
       fit[n + 1] = '\0';
-      if (sMsg.textWidth(fit, 2) > MSG_INNER_W) break;
+      if (uiTextWidth(sMsg, fit, Face::Body) > MSG_INNER_W) break;
       ++n;
     }
     if (n == 0) return;
@@ -404,7 +404,7 @@ void drawMessage(uint32_t now) {
   s.fillRect(3, 3, 52, 12, C_ORANGE);
   s.setTextDatum(TL_DATUM);
   s.setTextColor(TFT_BLACK, C_ORANGE);
-  s.drawString("[SYSTEM]", 5, 5, 1);
+  uiDrawString(s, "[SYSTEM]", 5, 5, Face::Small);
 
   char hhmm[12];
   char ss[4];
@@ -414,13 +414,13 @@ void drawMessage(uint32_t now) {
     std::strcpy(hhmm, "--:--");
   }
   s.setTextColor(C_MUTED, C_BG);
-  s.drawString(hhmm, 60, 5, 1);
+  uiDrawString(s, hhmm, 60, 5, Face::Small);
 
   if (g_hud.pages > 0) {
     char pg[16];
     std::snprintf(pg, sizeof pg, "P%d/%d", g_hud.page, g_hud.pages);
     s.setTextDatum(TR_DATUM);
-    s.drawString(pg, 316, 5, 1);
+    uiDrawString(s, pg, 316, 5, Face::Small);
     s.setTextDatum(TL_DATUM);
   }
 
@@ -435,11 +435,11 @@ void drawMessage(uint32_t now) {
   t1[n1] = '\0';
   s.setTextDatum(TL_DATUM);
   s.setTextColor(C_INK, C_BG);
-  s.drawString(t1, 4, 18, 2);
+  uiDrawString(s, t1, 4, 18, Face::Body);
 
   char t2[MSG_MAX];
   t2[0] = '\0';
-  int cursorX = 4 + s.textWidth(t1, 2);
+  int cursorX = 4 + uiTextWidth(s, t1, Face::Body);
   int cursorY = 18;
   if (revealed > len1) {
     const size_t len2 = std::strlen(g_msgLine2);
@@ -449,17 +449,18 @@ void drawMessage(uint32_t now) {
     t2[n2] = '\0';
 
     const bool complete = !typing;
-    const int dotsW = (complete && g_msgMore) ? s.textWidth("...", 2) : 0;
+    const int dotsW = (complete && g_msgMore) ? uiTextWidth(s, "...", Face::Body) : 0;
     if (complete && g_msgMore) {
-      while (t2[0] != '\0' && s.textWidth(t2, 2) + dotsW > MSG_INNER_W) {
+      while (t2[0] != '\0' && uiTextWidth(s, t2, Face::Body) + dotsW > MSG_INNER_W) {
         t2[std::strlen(t2) - 1] = '\0';
       }
     }
-    s.drawString(t2, 4, 34, 2);
+    uiDrawString(s, t2, 4, 34, Face::Body);
+    const int t2w = uiTextWidth(s, t2, Face::Body);
     if (complete && g_msgMore) {
-      s.drawString("...", 4 + s.textWidth(t2, 2), 34, 2);
+      uiDrawString(s, "...", 4 + t2w, 34, Face::Body);
     }
-    cursorX = 4 + s.textWidth(t2, 2) + dotsW;
+    cursorX = 4 + t2w + dotsW;
     cursorY = 34;
   }
 
@@ -489,7 +490,7 @@ void drawFooter() {
   std::snprintf(line, sizeof line, "%s  FAN %s  UP %s", date, fans, uptime);
   s.setTextDatum(TL_DATUM);
   s.setTextColor(C_MUTED, C_BG);
-  s.drawString(line, 4, 3, 1);
+  uiDrawString(s, line, 4, 3, Face::Small);
 
   s.pushSprite(A_FOOT.x, A_FOOT.y);
 }
@@ -575,6 +576,11 @@ void uiEnterPet() {
 }
 
 void uiLeave() {
+  uiRelease(sPet);
+  uiRelease(sStatus);
+  uiRelease(sMsg);
+  uiRelease(sHead);
+  uiRelease(sFoot);
   sPet.deleteSprite();
   sStatus.deleteSprite();
   sMsg.deleteSprite();

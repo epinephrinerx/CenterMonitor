@@ -1,0 +1,39 @@
+{
+  "fonts": [
+    {
+      "symbol": "INTER_MED_10",
+      "file": "inter_med_10.h",
+      "ttf": "assets/fonts/Inter-Medium.ttf",
+      "px": 10,
+      "chars": "ascii"
+    },
+    {
+      "symbol": "INTER_MED_14",
+      "file": "inter_med_14.h",
+      "ttf": "assets/fonts/Inter-Medium.ttf",
+      "px": 14,
+      "chars": "ascii"
+    },
+    {
+      "symbol": "INTER_SEMI_22",
+      "file": "inter_semi_22.h",
+      "ttf": "assets/fonts/Inter-SemiBold.ttf",
+      "px": 22,
+      "chars": "ascii"
+    },
+    {
+      "symbol": "INTER_BOLD_24",
+      "file": "inter_bold_24.h",
+      "ttf": "assets/fonts/Inter-Bold.ttf",
+      "px": 24,
+      "chars": "ascii"
+    },
+    {
+      "symbol": "INTER_BOLD_46",
+      "file": "inter_bold_46.h",
+      "ttf": "assets/fonts/Inter-Bold.ttf",
+      "px": 46,
+      "chars": "0123456789.,%-: "
+    }
+  ]
+}
