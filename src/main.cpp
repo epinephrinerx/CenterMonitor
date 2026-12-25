@@ -388,22 +388,37 @@ static void clockText(uint32_t now, char* clock, size_t cap) {
   }
 }
 
-static void renderCenter(uint32_t now) {
+// แหล่งเวลาเดียวกับ clockText
+static void dateText(uint32_t now, char* out, size_t cap) {
+  int64_t epoch;
+  if (haveClock) {
+    epoch = feed::clockNow(anchorEpoch, anchorMs, now);
+  } else if (hasSnap && snap.now) {
+    epoch = static_cast<int64_t>(snap.now) + static_cast<int64_t>((now - frameMs) / 1000) +
+            static_cast<int64_t>(snap.tzMin) * 60;
+  } else {
+    strlcpy(out, "--- -- --- ----", cap);
+    return;
+  }
+  feed::fmtDate(epoch, out, cap);
+}
+
+static void renderCenter(uint32_t now, const char* date) {
   char clock[8]; clockText(now, clock, sizeof clock);
   CenterIn in{everLive ? &live : nullptr, sysState(everLive, lastLive, now),
               hasSnap ? &snap : nullptr, aiState(hasSnap, (now - frameMs) / 1000),
-              now, alerts, alertCount, alertLed, centerTheme};
+              now, alerts, alertCount, alertLed, centerTheme, date};
   centerDraw(in, clock, redraw);
   redraw = false;
 }
 
-static void renderAi(uint32_t now) {
+static void renderAi(uint32_t now, const char* date) {
   static uint32_t renderAt = 0;
   if (redraw || aiDirty || now - renderAt >= 1000) {
     uint32_t since = hasSnap ? (now - frameMs) / 1000 : 0;
     aiv::UiState st{hasSnap ? &snap : nullptr,
                     hasSnap ? snap.now + since : 0, since,
-                    hasSnap && since >= 180};
+                    hasSnap && since >= 180, date};
     aiv::uiRender(st);
     renderAt = now;
     aiDirty = false;
@@ -412,9 +427,11 @@ static void renderAi(uint32_t now) {
 }
 
 static void render(uint32_t now) {
-  if (screen == Screen::Center) renderCenter(now);
+  char date[24]; dateText(now, date, sizeof date);
+  sysv::uiSetDate(date);
+  if (screen == Screen::Center) renderCenter(now, date);
   if (screen == Screen::System) sysv::uiTick(now);
-  if (screen == Screen::Ai) renderAi(now);
+  if (screen == Screen::Ai) renderAi(now, date);
   if (screen == Screen::Wifi) {
     char clock[8]; clockText(now, clock, sizeof clock);
     const bool usb = haveUsbData && (uint32_t)(now - usbDataAt) <= 10000;
@@ -422,21 +439,40 @@ static void render(uint32_t now) {
     if (forgetPending && (uint32_t)(now - forgetAt) >= 5000) forgetPending = false;
     wifiDraw(wifiLink::state(), wifiLink::ssid(), wifiLink::ip(), wifiLink::rssi(),
              usb ? (tcp ? "USB+WiFi" : "USB") : (tcp ? "WiFi" : "none"),
-             clock, forgetPending, redraw);
+             clock, forgetPending, redraw, date);
     redraw = false;
   }
   if (screen == Screen::Setup) {
     wifiSetupDraw(wifiPortal::apPassword(), wifiPortal::resultText(),
-                  wifiPortal::remainingSeconds(now), redraw);
+                  wifiPortal::remainingSeconds(now), redraw, date);
     redraw = false;
   }
 }
 
 static void tapSystem(int x, int y) {
-  if (sysv::uiHitRotateButton(x, y)) rotate();
-  else if (!sysv::uiIsDiag() && sysv::uiHitWifiButton(x, y)) goTo(Screen::Wifi);
-  else if (sysv::uiHitFooter(x, y)) sysv::uiToggleDiag();
-  else if (sysv::uiIsDiag()) {
+  const bool diag = sysv::uiIsDiag();
+  if (y <= HEADER_H + BTN_HIT_BELOW) {  // ส่วนหัว: ไม่โดนปุ่มก็ไม่ส่งต่อให้ pet
+    switch (hdrHit(x, y, tft.width(), diag ? HDR_DIAG : HDR_SYS, diag ? HDR_DIAG_N : HDR_SYS_N)) {
+      case HdrBtn::Home:
+        goHome();
+        break;
+      case HdrBtn::Wifi:
+        goTo(Screen::Wifi);
+        break;
+      case HdrBtn::Theme: {
+        const bool light = !sysv::uiLightTheme();
+        sysv::uiSetLightTheme(light);
+        sysPrefs.putBool("light", light);
+        break;
+      }
+      case HdrBtn::Rotate:
+        rotate();
+        break;
+      default:
+        break;
+    }
+  } else if (sysv::uiHitFooter(x, y)) sysv::uiToggleDiag();
+  else if (diag) {
     if (sysv::uiHitDiagPage(x, y)) sysv::uiDiagNextSubPage();
   } else sysv::petViewTap();
 }
@@ -452,18 +488,21 @@ static void toggleAiPause() {
 }
 
 static void tapAi(int x, int y) {
-  switch (aiv::uiHeaderHit(x, y)) {
-    case HIT_ROTATE:
+  switch (hdrHit(x, y, tft.width(), HDR_AI, HDR_AI_N)) {
+    case HdrBtn::Home:
+      goHome();
+      break;
+    case HdrBtn::Rotate:
       rotate();
       break;
-    case HIT_THEME:
+    case HdrBtn::Theme:
       aiv::uiSetLightTheme(!aiv::uiLightTheme());
       aiPrefs.putBool("light", aiv::uiLightTheme());
       break;
-    case HIT_PAUSE:
+    case HdrBtn::Pause:
       toggleAiPause();
       break;
-    case HIT_WIFI:
+    case HdrBtn::Wifi:
       goTo(Screen::Wifi);
       break;
     default: {
@@ -511,14 +550,13 @@ static void shortTap(int x, int y) {
     if (wifictl::setupHit(x, y) == wifictl::SetupHit::Cancel) {
       wifiPortal::cancel(millis()); goTo(Screen::Wifi);
     }
-  } else if (screen == Screen::System) {
-    if (homeHit(x, y) && y <= 24) goHome();
-    else tapSystem(x, y);
-  } else if (screen == Screen::Center) tapCenter(x, y);
-  else if (homeHit(x, y)) goHome();
+  } else if (screen == Screen::System) tapSystem(x, y);
+  else if (screen == Screen::Center) tapCenter(x, y);
   else if (screen == Screen::Wifi) {
     const uint32_t now = millis();
-    if (headerHit(x, y, tft.width()) == HIT_ROTATE) rotate();
+    const HdrBtn btn = hdrHit(x, y, tft.width(), HDR_WIFI, HDR_WIFI_N);
+    if (btn == HdrBtn::Home) goHome();
+    else if (btn == HdrBtn::Rotate) rotate();
     else if (wifictl::pageHit(x, y) == wifictl::PageHit::Setup) {
       forgetPending = false;
       if (wifiPortal::begin(now)) goTo(Screen::Setup);
@@ -568,6 +606,7 @@ static void restoreViews() {
   sysv::petViewBegin();
   sysv::uiSetDiagSource(&diag);
   aiv::uiSetLightTheme(aiPrefs.getBool("light", false));
+  sysv::uiSetLightTheme(sysPrefs.getBool("light", false));
   aiv::uiSetPaused(aiPrefs.getBool("pause", false));
   if (aiv::uiPaused()) aiv::uiSelectCategory(aiPrefs.getUChar("pcat", 0));
   aiv::uiSetStyle(aiPrefs.getUChar("style", STYLE_GAUGE));

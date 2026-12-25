@@ -19,12 +19,12 @@ namespace {
 // พิกัดตาม spec เฟส 10 §2.1
 constexpr int PET_X = 2, PET_Y = 31, PET_W = 128, PET_H = 112;
 constexpr int PET_SRC_W = 160, PET_SRC_H = 140;
-constexpr int AL_X = 2, AL_Y = 145, AL_W = 128, AL_H = 94;
-constexpr int AL_INNER_W = 120, AL_LINES = 4, AL_LINE_H = 16, AL_BODY_Y = 170;
+constexpr int AL_X = 2, AL_Y = 145, AL_W = 128, AL_H = 80;
+constexpr int AL_INNER_W = 120, AL_LINES = 4, AL_LINE_H = 13, AL_BODY_Y = 166;
 constexpr int AL_ICON_X = 6, AL_TEXT_X = 20, AL_TEXT_W = AL_X + AL_W - 4 - AL_TEXT_X;
 constexpr int SPLIT_X = 132;  // พื้นช่องซ้าย x 0–131, ช่องขวา 132–319
 constexpr int SYS_X = 134, SYS_R = 317, SYS_HEAD_Y = 31, SYS_ROW_Y = 41, SYS_ROW_H = 20;
-constexpr int AI_X = 134, AI_R = 317, AI_HEAD_Y = 125, AI_ROW_Y = 137, AI_ROW_H = 33;
+constexpr int AI_X = 134, AI_R = 317, AI_HEAD_Y = 125, AI_ROW_Y = 137, AI_ROW_H = 29;
 constexpr int TEXT_X = 136;                  // ป้าย/โลโก้ในช่องขวา
 constexpr int BAR_X = 242, BAR_W = 74;       // แถบของ SystemMonitor (ขวาสุด x 315)
 constexpr int WIN_BAR_W = 44, S_BAR_X = 145, S_PCT_R = 217, W_BAR_X = 244, W_PCT_R = 316;
@@ -56,6 +56,7 @@ bool logoOk = false;
 // สถานะที่วาดล่าสุด: ค่า hash ต่อช่อง (ไม่เก็บ Snapshot ซ้ำ)
 struct Drawn {
   char clock[8];
+  char date[24];
   uint32_t sysHead, sys[4], aiHead, ai[AI_ROWS], alert;
   uint32_t petAt, updateAt, aiPageAt;
   uint8_t aiPage;
@@ -89,12 +90,13 @@ void drawHeader() {
   tft.setTextColor(rp->ink, rp->bg);
   uiDrawString(tft, "CenterMonitor", 6, HEADER_H / 2, Face::Body);
   const int w = tft.width(), cy = HEADER_H / 2;
-  drawHeaderBtn(pauseBtnX(w));  // WiFi อยู่ช่อง pause ของหน้า AI
-  uiWifiIcon(tft, pauseBtnX(w) + BTN_W / 2, cy, rp->ink, rp->btn);
-  drawHeaderBtn(themeBtnX(w));
-  uiThemeIcon(tft, themeBtnX(w) + BTN_W / 2, cy, rp->ink, rp->btn);
-  drawHeaderBtn(rotateBtnX(w));
-  uiRotateIcon(tft, rotateBtnX(w) + BTN_W / 2, cy, rp->ink, rp->btn);
+  for (int i = 0; i < HDR_CENTER_N; i++) {
+    const int x = hdrBtnX(w, HDR_CENTER_N, i), cx = x + BTN_W / 2;
+    drawHeaderBtn(x);
+    if (HDR_CENTER[i] == HdrBtn::Wifi) uiWifiIcon(tft, cx, cy, rp->ink, rp->btn);
+    else if (HDR_CENTER[i] == HdrBtn::Theme) uiThemeIcon(tft, cx, cy, rp->ink, rp->btn);
+    else uiRotateIcon(tft, cx, cy, rp->ink, rp->btn);
+  }
   tft.drawFastHLine(0, HEADER_H, w, rp->frame);
 }
 
@@ -285,7 +287,7 @@ void drawWinBar(int y, const Win& w, bool grey, int labelX, const char* label, i
   tft.setTextColor(grey ? rp->muted : rp->ink, rp->bg, true);
   uiDrawString(tft, label, labelX, y, Face::Small);
   const bool ok = w.has && w.hasPct;
-  drawBar(barX, y, WIN_BAR_W, 8, ok ? w.pct : -1, grey ? rp->muted : quotaColor(w.sev));
+  drawBar(barX, y + 1, WIN_BAR_W, 8, ok ? w.pct : -1, grey ? rp->muted : quotaColor(w.sev));
   char t[8] = "--";
   if (ok) snprintf(t, sizeof t, "%d%%", w.pct);
   tft.setTextDatum(TR_DATUM);
@@ -316,8 +318,8 @@ void drawAiRow(int slot, const aiv::Provider* p, bool lost) {
   const bool grey = lost || p->stale;
   const uint8_t want = p->err[0] ? 1 : 0;
   if (mode != want) {
-    const int clearY = mode == 2 ? y : y + 18;
-    const int clearH = mode == 2 ? AI_ROW_H : uiFontHeight(tft, Face::Small);
+    const int clearY = mode == 2 ? y : y + 16;
+    const int clearH = mode == 2 ? AI_ROW_H : 13;
     tft.fillRect(AI_X, clearY, AI_R - AI_X + 1, clearH, rp->bg);
     mode = want;
   }
@@ -339,7 +341,8 @@ void drawAiRow(int slot, const aiv::Provider* p, bool lost) {
   } else {
     tft.fillRect(AI_R - staleW - 4, y + 4, staleW + 4, smallH, rp->bg);
   }
-  const int y2 = y + 20;
+  // บรรทัดที่ 2 ก่อน แล้วชื่อทับ เพื่อไม่ให้หางตัวอักษรของชื่อถูกตัด
+  const int y2 = y + 18;
   if (p->err[0]) {
     char e[sizeof p->err];
     strlcpy(e, p->err, sizeof e);
@@ -436,9 +439,9 @@ void drawAi(const CenterIn& in, bool full) {
 constexpr int LINE_LEN = 34;
 char alLines[AL_LINES][LINE_LEN];
 
-int textW(const char* t) { return uiTextWidth(tft, t, Face::Body); }
+int textW(const char* t) { return uiTextWidth(tft, t, Face::Small); }
 
-// ตัดตามคำด้วยฟอนต์ 2; คำที่ยาวเกินความกว้างตัดกลางคำ; เกิน AL_LINES ทิ้ง
+// ตัดตามคำด้วยฟอนต์ Small; คำที่ยาวเกินความกว้างตัดกลางคำ; เกิน AL_LINES ทิ้ง
 int wrapText(const char* text) {
   int n = 0;
   alLines[0][0] = '\0';
@@ -494,7 +497,7 @@ void fitBrief(char* text, const alert::Item& it) {
   strlcpy(text, it.brief, alert::BRIEF_LEN);
   char* tail = strrchr(text, ' ');
   if (it.kind == alert::Kind::SysLost || it.kind == alert::Kind::AiLost || tail == nullptr) {
-    fitTo(text, AL_TEXT_W, Face::Body);
+    fitTo(text, AL_TEXT_W, Face::Small);
     return;
   }
   while (tail > text + 1 && textW(text) > AL_TEXT_W) {
@@ -512,18 +515,18 @@ void drawAlertRows(const CenterIn& in) {
     const alert::Item& it = in.alerts[i];
     const int y = AL_BODY_Y + i * AL_LINE_H;
     const uint16_t c = alert::isRed(it.kind) ? lp->red : lp->yellow;
-    if (alert::fromSystem(it.kind)) uiSysGlyph(tft, AL_ICON_X + 5, y + 8, c, lp->bg);
-    else uiAiGlyph(tft, AL_ICON_X + 5, y + 8, c, lp->bg);
+    if (alert::fromSystem(it.kind)) uiSysGlyph(tft, AL_ICON_X + 5, y + 5, c, lp->bg);
+    else uiAiGlyph(tft, AL_ICON_X + 5, y + 5, c, lp->bg);
     char text[alert::BRIEF_LEN];
     fitBrief(text, it);
     tft.setTextColor(lp->ink, lp->bg);
-    uiDrawString(tft, text, AL_TEXT_X, y, Face::Body);
+    uiDrawString(tft, text, AL_TEXT_X, y, Face::Small);
   }
   if (count > AL_LINES) {
     char more[12];
     snprintf(more, sizeof more, "+%u more", static_cast<unsigned>(count - shown));
     tft.setTextColor(lp->ink2, lp->bg);
-    uiDrawString(tft, more, AL_TEXT_X, AL_BODY_Y + shown * AL_LINE_H, Face::Body);
+    uiDrawString(tft, more, AL_TEXT_X, AL_BODY_Y + shown * AL_LINE_H, Face::Small);
   }
 }
 
@@ -552,7 +555,7 @@ void drawAlert(const CenterIn& in, bool full) {
   const int lines = wrapText(text);
   tft.setTextDatum(TL_DATUM);
   tft.setTextColor(lp->ink2, lp->bg);
-  for (int i = 0; i < lines; i++) uiDrawString(tft, alLines[i], 6, AL_BODY_Y + i * AL_LINE_H, Face::Body);
+  for (int i = 0; i < lines; i++) uiDrawString(tft, alLines[i], 6, AL_BODY_Y + i * AL_LINE_H, Face::Small);
 }
 
 }  // namespace
@@ -577,7 +580,7 @@ void centerDraw(const CenterIn& in, const char* clockText, bool full) {
   rp = centerRightLight(in.theme) ? &PAL_LIGHT : &PAL_DARK;
   if (full || !dr.started) {
     full = true;
-    const int w = tft.width(), bodyY = HEADER_H + 1, bodyH = tft.height() - bodyY;
+    const int w = tft.width(), bodyY = HEADER_H + 1, bodyH = footY(tft.height()) - bodyY;
     tft.fillRect(0, 0, w, bodyY, rp->bg);
     tft.fillRect(0, bodyY, SPLIT_X, bodyH, lp->bg);
     tft.fillRect(SPLIT_X, bodyY, w - SPLIT_X, bodyH, rp->bg);
@@ -592,6 +595,10 @@ void centerDraw(const CenterIn& in, const char* clockText, bool full) {
   if (strcmp(dr.clock, clockText) != 0) {
     strlcpy(dr.clock, clockText, sizeof dr.clock);
     drawClock(clockText);
+  }
+  if (full || strcmp(dr.date, in.date) != 0) {
+    strlcpy(dr.date, in.date, sizeof dr.date);
+    uiFooterDate(tft, footY(tft.height()), in.date, rp->muted, rp->bg);
   }
   if (in.now - dr.petAt >= PET_MS) {
     dr.petAt = in.now;

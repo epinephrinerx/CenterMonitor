@@ -19,28 +19,34 @@ uint8_t flipRotation(uint8_t current) {
 // ---------- §1.2 ปุ่มในแถบบน ----------
 int rotateBtnX(int screenW) { return screenW - 6 - CLOCK_W - 6 - BTN_W; }
 
-int themeBtnX(int screenW) { return rotateBtnX(screenW) - BTN_GAP - BTN_W; }
+// ---------- ปุ่มส่วนหัว (spec เฟส 12 §2) ----------
+int hdrBtnX(int screenW, int n, int i) { return rotateBtnX(screenW) - (n - 1 - i) * BTN_STEP; }
 
-int pauseBtnX(int screenW) { return themeBtnX(screenW) - BTN_GAP - BTN_W; }
+bool hdrOrderValid(const HdrBtn* btns, int n) {
+  if (btns == nullptr || n <= 0) return false;
+  for (int i = 0; i < n; i++) {
+    if (btns[i] < HdrBtn::Home || btns[i] > HdrBtn::Rotate) return false;
+    if (i > 0 && btns[i] <= btns[i - 1]) return false;
+  }
+  return true;
+}
 
-int wifiBtnX(int screenW) { return pauseBtnX(screenW) - BTN_GAP - BTN_W; }
-
-HeaderHit headerHit(int x, int y, int screenW) {
+HdrBtn hdrHit(int x, int y, int screenW, const HdrBtn* btns, int n) {
   // นอกแถวปุ่ม (รวมกดเลยขอบล่างแถบบนเกิน 1 px) ไม่โดนปุ่มใด
-  if (y < 0 || y > HEADER_H + BTN_HIT_BELOW) return HIT_NONE;
-  const int r = rotateBtnX(screenW), t = themeBtnX(screenW), p = pauseBtnX(screenW);
-  const int g = BTN_GAP / 2;   // แบ่งกึ่งกลางช่องว่างระหว่างปุ่ม
-  const int s = BTN_HIT_SLACK;  // ขยายพื้นที่กดเผื่อ touch คลาดเล็กน้อย
-  if (x >= r - g && x <= r + BTN_W + s) return HIT_ROTATE;
-  if (x >= t - g && x < r - g) return HIT_THEME;
-  if (x >= p - g && x < t - g) return HIT_PAUSE;
-  if (x >= wifiBtnX(screenW) - s && x < p - g) return HIT_WIFI;
-  return HIT_NONE;
+  if (x < 0 || x >= screenW || y < 0 || y > HEADER_H + BTN_HIT_BELOW) return HdrBtn::None;
+  if (!hdrOrderValid(btns, n)) return HdrBtn::None;
+  const int g = BTN_GAP / 2;    // แบ่งกึ่งกลางช่องว่างระหว่างปุ่ม
+  const int s = BTN_HIT_SLACK;  // ขยายปุ่มปลายแถวเผื่อ touch คลาดเล็กน้อย
+  for (int i = 0; i < n; i++) {
+    const int bx = hdrBtnX(screenW, n, i);
+    const int left = i == 0 ? bx - s : bx - g;
+    const int right = i == n - 1 ? bx + BTN_W + s : hdrBtnX(screenW, n, i + 1) - g - 1;
+    if (x >= left && x <= right) return btns[i];
+  }
+  return HdrBtn::None;
 }
 
-bool homeHit(int x, int y) {
-  return x >= 0 && x <= 27 && y >= 0 && y <= HEADER_H + BTN_HIT_BELOW;
-}
+int footY(int screenH) { return screenH - FOOT_H; }
 
 // ---------- §1.3 การเปลี่ยนหน้า (R-002) ----------
 bool shouldAutoTurn(bool paused, int pageCount, uint32_t msSinceLastTurn) {
@@ -52,6 +58,25 @@ int pageIndexFor(const uint8_t* pageCats, int pageCount, uint8_t cat) {
     for (int i = 0; i < pageCount; i++)
       if (pageCats[i] == cat) return i;
   return 0;
+}
+
+// ---------- เฟส 12 §12 หน้า gauge ไม่เกิน 3 ต่อหน้า (R-CM-022) ----------
+int gaugePageCount(int n) { return n > 0 ? 1 + (n - 1) / GAUGES_PER_PAGE : 1; }
+
+void gaugePageSlice(int n, int part, int& start, int& len) {
+  start = len = 0;
+  const int parts = gaugePageCount(n);
+  if (n <= 0 || part < 0 || part >= parts) return;
+  const int base = n / parts, extra = n % parts;
+  len = base + (part < extra ? 1 : 0);
+  start = part * base + (part < extra ? part : extra);
+}
+
+int pageKeep(const uint8_t* cats, const uint8_t* parts, int count, uint8_t prevCat, uint8_t prevPart, uint8_t selCat) {
+  if (prevCat == selCat && cats != nullptr && parts != nullptr)
+    for (int i = 0; i < count; i++)
+      if (cats[i] == prevCat && parts[i] == prevPart) return i;
+  return pageIndexFor(cats, count, selCat);
 }
 
 // ---------- เฟส 2 §1.1 รูปแบบการแสดงผล (R-003) ----------

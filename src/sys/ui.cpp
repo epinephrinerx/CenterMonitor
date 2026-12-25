@@ -12,6 +12,7 @@
 #include <cstring>
 
 #include "../ui_icons.h"
+#include "controls.h"
 #include "../ui_text.h"
 #include "diag_view.h"
 #include "feed.h"
@@ -26,38 +27,26 @@ namespace {
 constexpr uint16_t rgb(uint32_t hex) {
   return ((hex >> 8) & 0xF800) | ((hex >> 5) & 0x07E0) | ((hex >> 3) & 0x001F);
 }
-const uint16_t C_BG = rgb(0x0b0b14);
-const uint16_t C_PANEL = rgb(0x151a2e);
-const uint16_t C_YELLOW = rgb(0xffc400);
-const uint16_t C_ORANGE = rgb(0xff8a00);
-const uint16_t C_INK = rgb(0xffffff);
-const uint16_t C_MUTED = rgb(0x8a8fa8);
-const uint16_t C_BLUE = rgb(0x6aa8ff);
-const uint16_t C_MAGENTA = rgb(0xff3d7f);
-const uint16_t C_TRACK = rgb(0x2a3050);
-const uint16_t C_FILL = rgb(0x7fd0ff);
-const uint16_t C_FILL_HOT = rgb(0xff5a5a);
+const Palette PAL_DARK = {
+    rgb(0x0b0b14), rgb(0x151a2e), rgb(0xffc400), rgb(0xff8a00), rgb(0xffffff),
+    rgb(0x8a8fa8), rgb(0x6aa8ff), rgb(0xff3d7f), rgb(0x2a3050), rgb(0x7fd0ff),
+    rgb(0xff5a5a), rgb(0x4ade80), rgb(0xff5a5a), rgb(0x000000), rgb(0x000000)};
+const Palette PAL_LIGHT = {
+    rgb(0xffffff), rgb(0xeef0f5), rgb(0xb36b00), rgb(0xc25e00), rgb(0x0d0d0d),
+    rgb(0x5f6475), rgb(0x1f5fbf), rgb(0xc2185b), rgb(0xd6d9e3), rgb(0x1f8ac0),
+    rgb(0xd32f2f), rgb(0x1f8a3b), rgb(0xd32f2f), rgb(0xffffff), rgb(0x0d0d0d)};
+const Palette* g_pal = &PAL_DARK;
 
 struct Area { int x, y, w, h; };
 constexpr Area A_PET = {0, 30, 160, 140};
 constexpr Area A_STATUS = {162, 30, 158, 140};
 constexpr Area A_MSG = {0, 172, 320, 52};
-constexpr Area A_HEAD = {0, 0, 320, 24};
+constexpr Area A_HEAD = {0, 0, 320, HEADER_H};
 constexpr Area A_FOOT = {0, 226, 320, 14};
-constexpr Area A_HAZARD = {0, 24, 320, 6};
+constexpr Area A_HAZARD = {0, 28, 320, 2};
 
 constexpr int MSG_MAX = 200;          // bytes kept of hud.message
 constexpr int MSG_INNER_W = A_MSG.w - 8;
-
-// Rotate button (§6.1a). The hit rect is in screen coordinates of the current
-// rotation: the header sprite starts at (0, 0) in both landscape rotations, so
-// the button stays next to the clock after a flip.
-constexpr Area A_BTN = {194, 2, 28, 20};
-constexpr int BTN_HIT_X0 = 184, BTN_HIT_X1 = 232, BTN_HIT_Y1 = 23;
-constexpr Area A_WIFI = {238, 2, 28, 20};  // ปุ่ม WiFi (R-CM-016)
-constexpr int WIFI_HIT_X0 = 233, WIFI_HIT_X1 = 271;
-constexpr int AURA_X = 78;            // AURA number starts after the label
-constexpr int AURA_MAX_RIGHT = 190;   // AURA + labels stay left of this
 
 TFT_eSprite sPet(&tft);
 TFT_eSprite sStatus(&tft);
@@ -75,6 +64,8 @@ feed::Live g_live;
 feed::Link g_link = feed::Link::Waiting;
 int64_t g_epoch = 0;
 bool g_clock = false;
+char g_date[24] = "--- -- --- ----";
+bool g_footDirty = false;
 PetHud g_hud;
 
 bool g_headDirty = true;
@@ -96,9 +87,9 @@ int g_msgMinute = -1;
 // --- sprites -------------------------------------------------------------
 
 void drawMemMarker(const Area& a) {
-  tft.fillRect(a.x, a.y, a.w, a.h, C_BG);
+  tft.fillRect(a.x, a.y, a.w, a.h, g_pal->bg);
   tft.setTextDatum(MC_DATUM);
-  tft.setTextColor(TFT_RED, C_BG);
+  tft.setTextColor(TFT_RED, g_pal->bg);
   uiDrawString(tft, "MEM", a.x + a.w / 2, a.y + a.h / 2, Face::Body);
 }
 
@@ -121,7 +112,7 @@ void drawHazard() {
   for (int y = 0; y < A_HAZARD.h; ++y) {
     for (int x = 0; x < A_HAZARD.w; ++x) {
       const bool yellow = ((x + y) % 12) < 6;
-      tft.drawPixel(A_HAZARD.x + x, A_HAZARD.y + y, yellow ? C_YELLOW : TFT_BLACK);
+      tft.drawPixel(A_HAZARD.x + x, A_HAZARD.y + y, yellow ? g_pal->yellow : g_pal->hazardAlt);
     }
   }
 }
@@ -129,19 +120,8 @@ void drawHazard() {
 void drawHeader() {
   if (!okHead) return;
   TFT_eSprite& s = sHead;
-  s.fillSprite(C_BG);
+  s.fillSprite(g_pal->bg);
   s.setTextWrap(false);
-
-  uiHomeIcon(s, -3, C_YELLOW, C_BG);
-
-  // Group by Face (Title -> Small -> Body) to minimize font switches (§11.30).
-  char aura[16];
-  feed::fmtThousands(g_hud.aura, aura, sizeof aura);
-  if (AURA_X + uiTextWidth(s, aura, Face::Title) > AURA_MAX_RIGHT) std::strcpy(aura, "--");
-  const int numW = uiTextWidth(s, aura, Face::Title);
-  s.setTextDatum(ML_DATUM);
-  s.setTextColor(C_INK, C_BG);
-  uiDrawString(s, aura, AURA_X, 12, Face::Title);
 
   char hhmm[12];
   char ss[4];
@@ -151,34 +131,18 @@ void drawHeader() {
     std::strcpy(hhmm, "--:--");
   }
   s.setTextDatum(MR_DATUM);
-  s.setTextColor(C_INK, C_BG);
-  uiDrawString(s, hhmm, 314, 12, Face::Body);
+  s.setTextColor(g_pal->ink, g_pal->bg);
+  uiDrawString(s, hhmm, 314, HEADER_H / 2, Face::Body);
 
-  // Rotate button, drawn after AURA so it stays on top if AURA runs long.
-  uiHeaderButton(s, A_BTN.x, A_BTN.y, A_BTN.w, A_BTN.h, C_TRACK, C_YELLOW, C_BG);
-  uiRotateIcon(s, A_BTN.x + A_BTN.w / 2, A_BTN.y + A_BTN.h / 2, C_YELLOW, C_TRACK);
-  if (!g_diagMode) {
-    uiHeaderButton(s, A_WIFI.x, A_WIFI.y, A_WIFI.w, A_WIFI.h, C_TRACK, C_YELLOW, C_BG);
-    uiWifiIcon(s, A_WIFI.x + A_WIFI.w / 2, A_WIFI.y + A_WIFI.h / 2, C_YELLOW, C_TRACK);
-  }
-
-  s.fillRect(26, 2, 47, 20, C_YELLOW);
-  s.setTextDatum(MC_DATUM);
-  s.setTextColor(TFT_BLACK, C_YELLOW);
-  uiDrawString(s, "sys//pet", 49, 12, Face::Small);
-
-  char lv[16];
-  if (g_hud.level > 0) std::snprintf(lv, sizeof lv, "Lv%d", g_hud.level);
-  else std::strcpy(lv, "Lv-");
-  const int labelW = uiTextWidth(s, "AURA", Face::Small) > uiTextWidth(s, lv, Face::Small)
-                         ? uiTextWidth(s, "AURA", Face::Small)
-                         : uiTextWidth(s, lv, Face::Small);
-  if (AURA_X + numW + 3 + labelW <= AURA_MAX_RIGHT) {
-    const int lx = AURA_X + numW + 3;
-    s.setTextDatum(TL_DATUM);
-    s.setTextColor(C_YELLOW, C_BG);
-    uiDrawString(s, "AURA", lx, 2, Face::Small);
-    uiDrawString(s, lv, lx, 12, Face::Small);
+  const HdrBtn* btns = g_diagMode ? HDR_DIAG : HDR_SYS;
+  const int n = g_diagMode ? HDR_DIAG_N : HDR_SYS_N;
+  for (int i = 0; i < n; i++) {
+    const int x = hdrBtnX(A_HEAD.w, n, i), cx = x + BTN_W / 2, cy = HEADER_H / 2;
+    uiHeaderButton(s, x, BTN_Y, BTN_W, BTN_H, g_pal->track, g_pal->yellow, g_pal->bg);
+    if (btns[i] == HdrBtn::Home) uiHomeIcon(s, cx, cy, g_pal->yellow, g_pal->track);
+    else if (btns[i] == HdrBtn::Wifi) uiWifiIcon(s, cx, cy, g_pal->yellow, g_pal->track);
+    else if (btns[i] == HdrBtn::Theme) uiThemeIcon(s, cx, cy, g_pal->yellow, g_pal->track);
+    else uiRotateIcon(s, cx, cy, g_pal->yellow, g_pal->track);
   }
 
   s.pushSprite(A_HEAD.x, A_HEAD.y);
@@ -200,7 +164,7 @@ struct BlockDraw {
 };
 
 void drawBlockTitle(TFT_eSprite& s, BlockDraw& b, uint16_t cInk) {
-  s.setTextColor(cInk, C_PANEL);
+  s.setTextColor(cInk, g_pal->panel);
   s.setTextDatum(TL_DATUM);
   uiDrawString(s, b.tempTxt, 4, b.y + 15, Face::Title);
   b.tempW = uiTextWidth(s, b.tempTxt, Face::Title);
@@ -211,37 +175,37 @@ void drawBlockTitle(TFT_eSprite& s, BlockDraw& b, uint16_t cInk) {
 
 void drawBlockBody(TFT_eSprite& s, BlockDraw& b, uint16_t cInk, uint16_t cYel) {
   s.setTextDatum(TL_DATUM);
-  s.setTextColor(cYel, C_PANEL);
+  s.setTextColor(cYel, g_pal->panel);
   uiDrawString(s, b.label, 4, b.y, Face::Body);
   b.labelW = uiTextWidth(s, b.label, Face::Body);
   if (std::strcmp(b.tempTxt, "--") != 0) {
     const int degX = 4 + b.tempW + 5;
-    s.fillSmoothCircle(degX + 2, b.y + 22, 2, cInk, C_PANEL);
-    s.setTextColor(cInk, C_PANEL);
+    s.fillSmoothCircle(degX + 2, b.y + 22, 2, cInk, g_pal->panel);
+    s.setTextColor(cInk, g_pal->panel);
     uiDrawString(s, "C", degX + 5, b.y + 18, Face::Body);
   }
   if (std::strcmp(b.loadTxt, "--") != 0) {
-    s.setTextColor(cInk, C_PANEL);
+    s.setTextColor(cInk, g_pal->panel);
     uiDrawString(s, "%", 144, b.y + 18, Face::Body);
   }
 }
 
 void drawBlockSmallAndBar(TFT_eSprite& s, const BlockDraw& b) {
   s.setTextDatum(TL_DATUM);
-  s.setTextColor(C_MUTED, C_PANEL);
+  s.setTextColor(g_pal->muted, g_pal->panel);
   uiDrawString(s, b.name, 4 + b.labelW + 4, b.y + 6, Face::Small);
   if (b.loadLeft - 2 >= 106) {
     s.setTextDatum(TR_DATUM);
-    s.setTextColor(b.auxColor, C_PANEL);
+    s.setTextColor(b.auxColor, g_pal->panel);
     uiDrawString(s, b.aux, 106, b.y + 26, Face::Small);
   }
 
   // Bar (h 4, x 4..153)
-  s.fillRect(4, b.y + 35, 150, 4, C_TRACK);
+  s.fillRect(4, b.y + 35, 150, 4, g_pal->track);
   if (b.load != feed::NO_INT) {
     const int pct = b.load < 0 ? 0 : (b.load > 100 ? 100 : b.load);
     const int w = pct * 150 / 100;
-    if (w > 0) s.fillRect(4, b.y + 35, w, 4, pct >= 85 ? C_FILL_HOT : C_FILL);
+    if (w > 0) s.fillRect(4, b.y + 35, w, 4, pct >= 85 ? g_pal->fillHot : g_pal->fill);
   }
   s.setTextDatum(TL_DATUM);
 }
@@ -249,27 +213,27 @@ void drawBlockSmallAndBar(TFT_eSprite& s, const BlockDraw& b) {
 void drawMemRow(TFT_eSprite& s, int y, int barY, const char* label,
                 float usedGb, float totalGb, uint16_t cInk) {
   s.setTextDatum(TL_DATUM);
-  s.setTextColor(C_MUTED, C_PANEL);
+  s.setTextColor(g_pal->muted, g_pal->panel);
   uiDrawString(s, label, 4, y, Face::Body);
 
   char used[24];
   feed::fmtUsedTotal(usedGb, totalGb, used, sizeof used);
-  s.setTextColor(cInk, C_PANEL);
+  s.setTextColor(cInk, g_pal->panel);
   uiDrawString(s, used, 46, y, Face::Body);
 
   if (std::strcmp(used, "--") != 0) {
     const int unitX = 46 + uiTextWidth(s, used, Face::Body);
     if (unitX + uiTextWidth(s, " GB", Face::Body) <= 157) {
-      s.setTextColor(C_MUTED, C_PANEL);
+      s.setTextColor(g_pal->muted, g_pal->panel);
       uiDrawString(s, " GB", unitX, y, Face::Body);
     }
   }
 
-  s.fillRect(4, barY, 150, 4, C_TRACK);
+  s.fillRect(4, barY, 150, 4, g_pal->track);
   const float ratio = feed::usedRatio(usedGb, totalGb);
   if (std::isfinite(ratio)) {
     const int w = static_cast<int>(ratio * 150.0f + 0.5f);
-    if (w > 0) s.fillRect(4, barY, w, 4, C_FILL);
+    if (w > 0) s.fillRect(4, barY, w, 4, g_pal->fill);
   }
 }
 
@@ -277,13 +241,13 @@ void drawStatus() {
   if (!okStatus) return;
   TFT_eSprite& s = sStatus;
   const bool lost = g_link == feed::Link::Lost;
-  const uint16_t cInk = lost ? C_MUTED : C_INK;
+  const uint16_t cInk = lost ? g_pal->muted : g_pal->ink;
 
-  s.fillSprite(C_PANEL);
+  s.fillSprite(g_pal->panel);
   s.setTextWrap(false);
-  s.drawRect(0, 0, A_STATUS.w, A_STATUS.h, C_TRACK);
+  s.drawRect(0, 0, A_STATUS.w, A_STATUS.h, g_pal->track);
 
-  const uint16_t cYel = lost ? C_MUTED : C_YELLOW;
+  const uint16_t cYel = lost ? g_pal->muted : g_pal->yellow;
 
   char cpuName[24];
   feed::shortCpuName(g_live.cpu_name, cpuName, sizeof cpuName);
@@ -291,7 +255,7 @@ void drawStatus() {
   feed::fmtFixed(g_live.cpu_clock_ghz, 2, cpuAux, sizeof cpuAux);
   if (std::strcmp(cpuAux, "--") != 0 && std::strlen(cpuAux) + 1 < sizeof cpuAux)
     std::strcat(cpuAux, "G");
-  BlockDraw cpu{17, "CPU", cpuName, "", "", cpuAux, lost ? C_MUTED : C_BLUE, g_live.cpu, 0, 0, 0};
+  BlockDraw cpu{17, "CPU", cpuName, "", "", cpuAux, lost ? g_pal->muted : g_pal->blue, g_live.cpu, 0, 0, 0};
   feed::fmtInt(g_live.cpu_temp, cpu.tempTxt, sizeof cpu.tempTxt);
   feed::fmtInt(g_live.cpu, cpu.loadTxt, sizeof cpu.loadTxt);
 
@@ -301,7 +265,7 @@ void drawStatus() {
   feed::fmtFixed(g_live.gpu_power_w, 0, gpuAux, sizeof gpuAux);
   if (std::strcmp(gpuAux, "--") != 0 && std::strlen(gpuAux) + 1 < sizeof gpuAux)
     std::strcat(gpuAux, "W");
-  BlockDraw gpu{56, "GPU", gpuName, "", "", gpuAux, lost ? C_MUTED : C_MAGENTA, g_live.gpu, 0, 0, 0};
+  BlockDraw gpu{56, "GPU", gpuName, "", "", gpuAux, lost ? g_pal->muted : g_pal->magenta, g_live.gpu, 0, 0, 0};
   feed::fmtInt(g_live.gpu_temp, gpu.tempTxt, sizeof gpu.tempTxt);
   feed::fmtInt(g_live.gpu, gpu.loadTxt, sizeof gpu.loadTxt);
 
@@ -310,18 +274,18 @@ void drawStatus() {
   drawBlockTitle(s, gpu, cInk);
 
   // Round 2: Body
-  s.fillRect(2, 2, 60, 15, C_YELLOW);
+  s.fillRect(2, 2, 60, 15, g_pal->yellow);
   s.setTextDatum(MC_DATUM);
-  s.setTextColor(TFT_BLACK, C_YELLOW);
+  s.setTextColor(g_pal->onAccent, g_pal->yellow);
   uiDrawString(s, "STATUS", 32, 9, Face::Body);
 
   char lv[16];
   if (g_hud.level > 0) std::snprintf(lv, sizeof lv, "Lv.%d", g_hud.level);
   else std::strcpy(lv, "Lv.-");
   s.setTextDatum(MR_DATUM);
-  s.setTextColor(cInk, C_PANEL);
+  s.setTextColor(cInk, g_pal->panel);
   uiDrawString(s, lv, 154, 10, Face::Body);
-  s.drawFastHLine(0, 16, A_STATUS.w, C_YELLOW);
+  s.drawFastHLine(0, 16, A_STATUS.w, g_pal->yellow);
 
   drawBlockBody(s, cpu, cInk, cYel);
   drawBlockBody(s, gpu, cInk, cYel);
@@ -398,13 +362,13 @@ size_t revealedCount(uint32_t now) {
 void drawMessage(uint32_t now) {
   if (!okMsg) return;
   TFT_eSprite& s = sMsg;
-  s.fillSprite(C_BG);
+  s.fillSprite(g_pal->bg);
   s.setTextWrap(false);
-  s.drawRect(0, 0, A_MSG.w, A_MSG.h, C_YELLOW);
+  s.drawRect(0, 0, A_MSG.w, A_MSG.h, g_pal->yellow);
 
-  s.fillRect(3, 3, 52, 12, C_ORANGE);
+  s.fillRect(3, 3, 52, 12, g_pal->orange);
   s.setTextDatum(TL_DATUM);
-  s.setTextColor(TFT_BLACK, C_ORANGE);
+  s.setTextColor(g_pal->onAccent, g_pal->orange);
   uiDrawString(s, "[SYSTEM]", 5, 5, Face::Small);
 
   char hhmm[12];
@@ -414,7 +378,7 @@ void drawMessage(uint32_t now) {
   } else {
     std::strcpy(hhmm, "--:--");
   }
-  s.setTextColor(C_MUTED, C_BG);
+  s.setTextColor(g_pal->muted, g_pal->bg);
   uiDrawString(s, hhmm, 60, 5, Face::Small);
 
   if (g_hud.pages > 0) {
@@ -435,7 +399,7 @@ void drawMessage(uint32_t now) {
   std::memcpy(t1, g_msgLine1, n1);
   t1[n1] = '\0';
   s.setTextDatum(TL_DATUM);
-  s.setTextColor(C_INK, C_BG);
+  s.setTextColor(g_pal->ink, g_pal->bg);
   uiDrawString(s, t1, 4, 18, Face::Body);
 
   char t2[MSG_MAX];
@@ -467,7 +431,7 @@ void drawMessage(uint32_t now) {
 
   const bool blinkOn = !typing && (((now / 250u) % 2u) == 0u);
   const bool cursor = typing || blinkOn;
-  if (cursor) s.fillRect(cursorX, cursorY, 6, 16, C_YELLOW);
+  if (cursor) s.fillRect(cursorX, cursorY, 6, 16, g_pal->yellow);
   g_cursorDrawn = cursor;
 
   s.pushSprite(A_MSG.x, A_MSG.y);
@@ -476,22 +440,27 @@ void drawMessage(uint32_t now) {
 void drawFooter() {
   if (!okFoot) return;
   TFT_eSprite& s = sFoot;
-  s.fillSprite(C_BG);
+  s.fillSprite(g_pal->bg);
   s.setTextWrap(false);
 
-  char date[24];
-  if (g_clock) feed::fmtDate(g_epoch, date, sizeof date);
-  else std::strcpy(date, "--- -- --- ----");
   char fans[48];
   feed::fmtFans(g_live, fans, sizeof fans);
   char uptime[32];
   feed::fmtUptime(g_live.uptime_s, uptime, sizeof uptime);
 
-  char line[160];
-  std::snprintf(line, sizeof line, "%s  FAN %s  UP %s", date, fans, uptime);
   s.setTextDatum(TL_DATUM);
-  s.setTextColor(C_MUTED, C_BG);
-  uiDrawString(s, line, 4, 3, Face::Small);
+  s.setTextColor(g_pal->muted, g_pal->bg);
+  uiDrawString(s, g_date, 4, 3, Face::Small);
+
+  // ไม่พอ: ตัด UP ก่อน แล้วจึง FAN; วันที่ไม่ถูกตัด
+  const int room = 312 - uiTextWidth(s, g_date, Face::Small) - 8;
+  char line[96];
+  std::snprintf(line, sizeof line, "FAN %s  UP %s", fans, uptime);
+  if (uiTextWidth(s, line, Face::Small) > room) std::snprintf(line, sizeof line, "FAN %s", fans);
+  if (uiTextWidth(s, line, Face::Small) <= room) {
+    s.setTextDatum(TR_DATUM);
+    uiDrawString(s, line, 316, 3, Face::Small);
+  }
 
   s.pushSprite(A_FOOT.x, A_FOOT.y);
 }
@@ -500,7 +469,7 @@ void drawFooter() {
 
 void redrawAll() {
   const uint32_t now = millis();
-  tft.fillScreen(C_BG);
+  tft.fillScreen(g_pal->bg);
   drawHazard();
   drawHeader();
   drawFooter();
@@ -516,7 +485,7 @@ void redrawAll() {
   drawStatus();
   drawMessage(now);
   if (okPet) {
-    petViewDraw(sPet, now);
+    petViewDraw(sPet, now, PetDrawOpts{false, pet::Mood::Waiting, uiLightTheme()});
     sPet.pushSprite(A_PET.x, A_PET.y);
   } else {
     drawMemMarker(A_PET);
@@ -527,12 +496,9 @@ void redrawAll() {
 
 void pollHud(uint32_t now) {
   const PetHud hud = petHud();
-  const bool head =
-      (hud.aura != g_hud.aura) || (hud.level != g_hud.level);
   const bool meta = (hud.page != g_hud.page) || (hud.pages != g_hud.pages);
   if (hud.level != g_hud.level) g_statusDirty = true;
   g_hud = hud;
-  if (head) g_headDirty = true;
 
   char safe[MSG_MAX];
   feed::asciiSafe(hud.message == nullptr ? "" : hud.message, safe, sizeof safe);
@@ -616,7 +582,7 @@ void uiTick(uint32_t now) {
   }
   if (!g_diagMode && okPet && now - lastPet >= 66) {
     lastPet = now;
-    petViewDraw(sPet, now);
+    petViewDraw(sPet, now, PetDrawOpts{false, pet::Mood::Waiting, uiLightTheme()});
     sPet.pushSprite(A_PET.x, A_PET.y);
   }
   if (now - lastPoll >= 40) {
@@ -630,6 +596,10 @@ void uiTick(uint32_t now) {
     if (g_diagMode && g_diag != nullptr) {
       diagViewDraw(*g_diag, now, g_diagSubPage);
     }
+  }
+  if (g_footDirty) {
+    g_footDirty = false;
+    drawFooter();
   }
   if (g_headDirty) {
     g_headDirty = false;
@@ -664,13 +634,20 @@ void uiSetClock(int64_t epoch, bool valid) {
 
 void uiRotationChanged() { g_rotDirty = true; }
 
-bool uiHitRotateButton(int x, int y) {
-  return x >= BTN_HIT_X0 && x <= BTN_HIT_X1 && y >= 0 && y <= BTN_HIT_Y1;
+void uiSetDate(const char* date) {
+  if (std::strcmp(g_date, date) == 0) return;
+  strlcpy(g_date, date, sizeof g_date);
+  g_footDirty = true;
 }
 
-bool uiHitWifiButton(int x, int y) {
-  return x >= WIFI_HIT_X0 && x <= WIFI_HIT_X1 && y >= 0 && y <= BTN_HIT_Y1;
+const Palette& uiPalette() { return *g_pal; }
+
+void uiSetLightTheme(bool light) {
+  g_pal = light ? &PAL_LIGHT : &PAL_DARK;
+  g_rotDirty = true;  // วาดใหม่ทั้งหน้าใน uiTick ถัดไป
 }
+
+bool uiLightTheme() { return g_pal == &PAL_LIGHT; }
 
 void uiSetDiagSource(const feed::Diag* d) { g_diag = d; }
 

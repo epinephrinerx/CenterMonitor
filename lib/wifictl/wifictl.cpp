@@ -88,11 +88,11 @@ void Link::tick(uint32_t now) {
 Result Link::takeResult() { Result r = result_; result_ = Result::None; return r; }
 
 PageHit pageHit(int x, int y) {
-  if (x >= 5 && x <= 158 && y >= 187 && y <= 235) return PageHit::Setup;
-  if (x >= 161 && x <= 314 && y >= 187 && y <= 235) return PageHit::Forget;
+  if (x >= 5 && x <= 158 && y >= 175 && y <= 224) return PageHit::Setup;
+  if (x >= 161 && x <= 314 && y >= 175 && y <= 224) return PageHit::Forget;
   return PageHit::None;
 }
 SetupHit setupHit(int x, int y) {
-  return x >= 5 && x <= 314 && y >= 187 && y <= 235 ? SetupHit::Cancel : SetupHit::None;
+  return x >= 5 && x <= 314 && y >= 175 && y <= 224 ? SetupHit::Cancel : SetupHit::None;
 }
 }

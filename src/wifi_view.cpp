@@ -23,10 +23,10 @@ void row(unsigned slot, int y, const char* text, bool full) {
 }
 
 void button(int x, int w, const char* label) {
-  tft.fillSmoothRoundRect(x, 190, w, 43, 6, TFT_BLACK, TFT_BLACK);
-  uiRoundRect(tft, x, 190, w, 43, 6, TFT_DARKGREY, TFT_BLACK);
+  tft.fillSmoothRoundRect(x, 178, w, 44, 6, TFT_BLACK, TFT_BLACK);
+  uiRoundRect(tft, x, 178, w, 44, 6, TFT_DARKGREY, TFT_BLACK);
   tft.setTextDatum(MC_DATUM); tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  uiDrawString(tft, label, x + w / 2, 211, Face::Body);
+  uiDrawString(tft, label, x + w / 2, 200, Face::Body);
 }
 
 void start(bool full) {
@@ -43,19 +43,27 @@ const char* stateText(wifictl::State state) {
     default: return "Not set";
   }
 }
+void footer(const char* date, bool full) {
+  if (!full && !strcmp(drawn[5], date)) return;
+  strlcpy(drawn[5], date, sizeof drawn[5]);
+  uiFooterDate(tft, footY(tft.height()), date, TFT_DARKGREY, TFT_BLACK);
+}
 }  // namespace
 
 void wifiDraw(wifictl::State state, const char* ssid, const char* ip, int rssi,
-              const char* data, const char* clock, bool tapAgain, bool full) {
+              const char* data, const char* clock, bool tapAgain, bool full,
+              const char* date) {
   start(full);
   if (full) {
     tft.setTextDatum(ML_DATUM); tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    uiDrawString(tft, "WiFi", 30, HEADER_H / 2, Face::Body);
-    uiHomeIcon(tft, 0, TFT_WHITE, TFT_BLACK);
-    const int x = rotateBtnX(tft.width()), cx = x + BTN_W / 2, cy = HEADER_H / 2;
-    constexpr uint16_t track = 0x298A;
-    uiHeaderButton(tft, x, BTN_Y, BTN_W, BTN_H, track, TFT_DARKGREY, TFT_BLACK);
-    uiRotateIcon(tft, cx, cy, TFT_WHITE, track);
+    uiDrawString(tft, "WiFi", 6, HEADER_H / 2, Face::Body);
+    for (int i = 0; i < HDR_WIFI_N; i++) {
+      const int x = hdrBtnX(tft.width(), HDR_WIFI_N, i), cx = x + BTN_W / 2, cy = HEADER_H / 2;
+      constexpr uint16_t track = 0x298A;
+      uiHeaderButton(tft, x, BTN_Y, BTN_W, BTN_H, track, TFT_DARKGREY, TFT_BLACK);
+      if (HDR_WIFI[i] == HdrBtn::Home) uiHomeIcon(tft, cx, cy, TFT_WHITE, track);
+      else uiRotateIcon(tft, cx, cy, TFT_WHITE, track);
+    }
     tft.drawFastHLine(0, HEADER_H, tft.width(), TFT_DARKGREY);
     button(8, 148, "Setup mode");
   }
@@ -77,9 +85,11 @@ void wifiDraw(wifictl::State state, const char* ssid, const char* ip, int rssi,
   if (full || strcmp(drawn[7], label)) {
     strlcpy(drawn[7], label, sizeof drawn[7]); button(164, 148, label);
   }
+  footer(date, full);
 }
 
-void wifiSetupDraw(const char* apPass, const char* result, uint32_t remaining, bool full) {
+void wifiSetupDraw(const char* apPass, const char* result, uint32_t remaining, bool full,
+                   const char* date) {
   start(full);
   char value[96];
   row(0, 36, "Join WiFi: CenterMonitor-Setup", full);
@@ -90,4 +100,5 @@ void wifiSetupDraw(const char* apPass, const char* result, uint32_t remaining, b
            static_cast<unsigned long>(remaining % 60));
   row(4, 146, value, full);
   if (full) button(8, 304, "Cancel");
+  footer(date, full);
 }

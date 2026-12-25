@@ -18,11 +18,16 @@ void uiTick(uint32_t nowMs);                     // paced redraws; call every lo
 void uiOnLive(const feed::Live& live);           // status + header refresh
 void uiOnLink(feed::Link link);                  // status refresh when the link changes
 void uiSetClock(int64_t epoch, bool valid);      // wall clock shown in header/footer/message
+void uiSetDate(const char* date);                // บรรทัดล่างสุด (สตริงเดียวกับหน้าอื่น)
 void uiRotationChanged();                        // redraw everything on the next uiTick after a rotation
-// §6.1a rotate button hit rect (R-ESP-004). x and y are in the current
-// rotation's screen coordinates, as produced by main.cpp's touchPoint().
-bool uiHitRotateButton(int x, int y);
-bool uiHitWifiButton(int x, int y);  // ปุ่มไม่วาดในหน้า Diag: ผู้เรียกไม่ใช้ตอน uiIsDiag()
+// ธีมสว่าง/มืดของหน้า SYS และ Diag (R-CM-020); มีผลในรอบ uiTick ถัดไป
+struct Palette {
+  uint16_t bg, panel, yellow, orange, ink, muted, blue, magenta, track, fill, fillHot;
+  uint16_t ok, fail, onAccent, hazardAlt;
+};
+const Palette& uiPalette();
+void uiSetLightTheme(bool light);
+bool uiLightTheme();
 
 // Diagnostic page (R-ESP-003 §5).
 void uiSetDiagSource(const feed::Diag* d);

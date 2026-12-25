@@ -17,6 +17,7 @@ struct CenterIn {
   uint8_t alertCount;
   alert::Led led;
   uint8_t theme;  // 0–3 (center_logic)
+  const char* date;  // บรรทัดล่างสุด
 };
 
 void centerEnter();  // จอง sprite โลโก้ 14x14

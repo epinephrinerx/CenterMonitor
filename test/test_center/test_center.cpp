@@ -1,6 +1,7 @@
 // test/test_center/test_center.cpp
 // Test Author — Phase 10 (R-CM-014, R-CM-016, R-CM-017), docs/specs/PHASE10.md
 // §2.3, §3, §6.1, §8 and §11 rulings 5, 6, 8, 9, 15, 20, 25 (rulings override earlier text).
+// Phase 12 (PHASE12.md §2, §4.3, §8): AI panel ends at y 225, footer y 226–239 is None.
 // Phase 11 (R-CM-018), docs/specs/PHASE11.md §3, §4, §6 and §11 rulings 2, 9:
 // menu page removed (no Page::Menu, CenterHit::Home or Nav::appBack).
 // Oracle written from the spec only (lib/menu/center_logic.* was not read).
@@ -123,7 +124,7 @@ static void test_hit_pet_boundaries(void) {
     expectHit(CenterHit::None, 66, 143, 320);
 }
 
-// ---- §2.3 items 3–4, §11.9: System x 134–317, y 30–123; Ai y 124–239 ----
+// ---- §2.3 items 3–4, §11.9: System x 134–317, y 30–123; Ai y 124–225 (PHASE12 §4.3) ----
 static void test_hit_system_and_ai_boundaries(void) {
     expectHit(CenterHit::System, 134, 30, 320);
     expectHit(CenterHit::System, 317, 30, 320);
@@ -131,8 +132,12 @@ static void test_hit_system_and_ai_boundaries(void) {
     expectHit(CenterHit::System, 317, 123, 320);
     expectHit(CenterHit::Ai, 134, 124, 320);
     expectHit(CenterHit::Ai, 317, 124, 320);
-    expectHit(CenterHit::Ai, 134, 239, 320);
-    expectHit(CenterHit::Ai, 317, 239, 320);
+    expectHit(CenterHit::Ai, 134, 225, 320);
+    expectHit(CenterHit::Ai, 317, 225, 320);
+    expectHit(CenterHit::None, 134, 226, 320);
+    expectHit(CenterHit::None, 317, 226, 320);
+    expectHit(CenterHit::None, 134, 239, 320);
+    expectHit(CenterHit::None, 317, 239, 320);
     expectHit(CenterHit::None, 133, 60, 320);
     expectHit(CenterHit::None, 133, 200, 320);
     expectHit(CenterHit::None, 318, 60, 320);
@@ -142,14 +147,14 @@ static void test_hit_system_and_ai_boundaries(void) {
     expectHit(CenterHit::None, 200, 240, 320);
 }
 
-// ---- §2.3 item 5: gutter x 130–133 and the Alert box (2–129 × 145–238) ----
+// ---- §2.3 item 5: gutter x 130–133 and the Alert box (PHASE12: 2–129 × 145–224) ----
 static void test_hit_gutter_and_alert_box_are_none(void) {
     for (int x = 130; x <= 133; ++x) {
         const int ys[] = {30, 31, 87, 123, 124, 142, 145, 239};
         for (int y : ys) expectHit(CenterHit::None, x, y, 320);
     }
     const int xs[] = {2, 6, 66, 129};
-    const int ys[] = {143, 144, 145, 190, 238, 239};
+    const int ys[] = {143, 144, 145, 190, 224, 225, 226, 239};
     for (int x : xs)
         for (int y : ys) expectHit(CenterHit::None, x, y, 320);
 }
@@ -160,9 +165,17 @@ static void test_hit_body_x_offscreen_w240(void) {
     expectHit(CenterHit::None, 240, 200, 240);
 }
 
-// ---- full sweep at W = 320: PHASE10 §2.3 + §11.8 + §11.9, PHASE11 §4 (header x 0–27 = None) ----
+// ---- PHASE12 §4.3: the footer (y 226–239) hits nothing at any x ----
+static void test_hit_footer_is_none(void) {
+    const int widths[] = {320, 240};
+    for (int w : widths)
+        for (int y = 226; y <= 239; ++y)
+            for (int x = -5; x <= w + 5; ++x) expectHit(CenterHit::None, x, y, w);
+}
+
+// ---- full sweep at W = 320: PHASE10 §2.3 + §11.8 + §11.9, PHASE11 §4, PHASE12 §4.3 ----
 static CenterHit oracle320(int x, int y) {
-    if (x < 0 || x >= 320 || y < 0 || y >= 240) return CenterHit::None;
+    if (x < 0 || x >= 320 || y < 0 || y >= 226) return CenterHit::None;
     if (y <= 29) {
         if (x >= 166 && x <= 206) return CenterHit::Wifi;
         if (x >= 207 && x <= 240) return CenterHit::Theme;
@@ -359,6 +372,7 @@ static int runAllTests(void) {
     RUN_TEST(test_hit_gutter_and_alert_box_are_none);
     RUN_TEST(test_hit_body_x_offscreen_w240);
     RUN_TEST(test_hit_header_left_slot_is_none);
+    RUN_TEST(test_hit_footer_is_none);
     RUN_TEST(test_hit_full_sweep_w320);
     RUN_TEST(test_nav_defaults);
     RUN_TEST(test_nav_home_mapping);

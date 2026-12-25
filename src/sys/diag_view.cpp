@@ -7,21 +7,12 @@
 
 #include "../ui_text.h"
 #include "fmt.h"
+#include "ui.h"
 
 extern TFT_eSPI tft;
 
 namespace sysv {
 namespace {
-
-constexpr uint16_t rgb(uint32_t hex) {
-  return ((hex >> 8) & 0xF800) | ((hex >> 5) & 0x07E0) | ((hex >> 3) & 0x001F);
-}
-const uint16_t C_BG = rgb(0x0b0b14);
-const uint16_t C_YELLOW = rgb(0xffc400);
-const uint16_t C_INK = rgb(0xffffff);
-const uint16_t C_MUTED = rgb(0x8a8fa8);
-const uint16_t C_OK = rgb(0x4ade80);
-const uint16_t C_FAIL = rgb(0xff5a5a);
 
 constexpr int PAGE_X = 0;
 constexpr int PAGE_Y = 30;
@@ -48,7 +39,7 @@ const char* const kShortNames[feed::FIELD_COUNT] = {
 void drawRowText(int row, const char* text, uint16_t color) {
   const int dy = rowDy();
   const int y = rowY0() + row * dy;
-  tft.fillRect(PAGE_X, y, PAGE_W, dy, C_BG);
+  tft.fillRect(PAGE_X, y, PAGE_W, dy, uiPalette().bg);
   if (text == nullptr || text[0] == '\0') return;
 
   char buf[MAX_COLS + 1];
@@ -63,14 +54,14 @@ void drawRowText(int row, const char* text, uint16_t color) {
   char* space = (buf[0] != ' ') ? std::strchr(buf, ' ') : nullptr;
   if (space != nullptr) {
     *space = '\0';
-    tft.setTextColor(C_YELLOW, C_BG);
+    tft.setTextColor(uiPalette().yellow, uiPalette().bg);
     uiDrawString(tft, buf, ROW_X, textY, Face::Small);
     const int xRest = ROW_X + uiTextWidth(tft, buf, Face::Small);
     *space = ' ';
-    tft.setTextColor(color, C_BG);
+    tft.setTextColor(color, uiPalette().bg);
     uiDrawString(tft, space, xRest, textY, Face::Small);
   } else {
-    tft.setTextColor(buf[0] != ' ' ? C_YELLOW : color, C_BG);
+    tft.setTextColor(buf[0] != ' ' ? uiPalette().yellow : color, uiPalette().bg);
     uiDrawString(tft, buf, ROW_X, textY, Face::Small);
   }
 }
@@ -90,26 +81,26 @@ const char* verdictWord(feed::Verdict v) {
 uint16_t verdictColor(feed::Verdict v) {
   switch (v) {
     case feed::Verdict::Ok:
-      return C_OK;
+      return uiPalette().ok;
     case feed::Verdict::Fail:
-      return C_FAIL;
+      return uiPalette().fail;
     case feed::Verdict::NotEnough:
     default:
-      return C_MUTED;
+      return uiPalette().muted;
   }
 }
 
 void drawVerdictRow(int row, const feed::Diag& d) {
   const int dy = rowDy();
   const int y = rowY0() + row * dy;
-  tft.fillRect(PAGE_X, y, PAGE_W, dy, C_BG);
+  tft.fillRect(PAGE_X, y, PAGE_W, dy, uiPalette().bg);
   tft.setTextDatum(TL_DATUM);
   tft.setTextWrap(false);
   const int textY = y - uiYOffset(tft, Face::Small);
 
   int x = ROW_X;
   const char* prefix = "VERDICT ";
-  tft.setTextColor(C_YELLOW, C_BG);
+  tft.setTextColor(uiPalette().yellow, uiPalette().bg);
   uiDrawString(tft, prefix, x, textY, Face::Small);
   x += uiTextWidth(tft, prefix, Face::Small);
 
@@ -125,12 +116,12 @@ void drawVerdictRow(int row, const feed::Diag& d) {
   };
   const int spaceW = uiTextWidth(tft, " ", Face::Small);
   for (int i = 0; i < 4; ++i) {
-    tft.setTextColor(C_INK, C_BG);
+    tft.setTextColor(uiPalette().ink, uiPalette().bg);
     uiDrawString(tft, items[i].label, x, textY, Face::Small);
     x += uiTextWidth(tft, items[i].label, Face::Small);
 
     const char* w = verdictWord(items[i].v);
-    tft.setTextColor(verdictColor(items[i].v), C_BG);
+    tft.setTextColor(verdictColor(items[i].v), uiPalette().bg);
     uiDrawString(tft, w, x, textY, Face::Small);
     x += uiTextWidth(tft, w, Face::Small);
 
@@ -188,77 +179,77 @@ void drawSubPage1(const feed::Diag& d, uint32_t ageS) {
 
   std::snprintf(line, sizeof line, "DIAG 1/2  age %lus",
                 static_cast<unsigned long>(ageS));
-  drawRowText(0, line, C_YELLOW);
+  drawRowText(0, line, uiPalette().yellow);
 
   feed::fmtInt(d.live_v_last, b1, sizeof b1);
   std::snprintf(line, sizeof line, "live n=%lu v=%s vbad=%lu",
                 static_cast<unsigned long>(d.live_n), b1,
                 static_cast<unsigned long>(d.live_v_bad));
-  drawRowText(1, line, C_INK);
+  drawRowText(1, line, uiPalette().ink);
 
   std::snprintf(line, sizeof line, " gap last=%lu min=%lu",
                 static_cast<unsigned long>(d.live_gap_last),
                 static_cast<unsigned long>(d.live_gap_min));
-  drawRowText(2, line, C_INK);
+  drawRowText(2, line, uiPalette().ink);
 
   std::snprintf(line, sizeof line, " gap max=%lu slow=%lu",
                 static_cast<unsigned long>(d.live_gap_max),
                 static_cast<unsigned long>(d.live_gap_over));
-  drawRowText(3, line, C_INK);
+  drawRowText(3, line, uiPalette().ink);
 
   std::snprintf(line, sizeof line, " fast=%lu over512=%lu",
                 static_cast<unsigned long>(d.live_gap_under),
                 static_cast<unsigned long>(d.live_over_512));
-  drawRowText(4, line, C_INK);
+  drawRowText(4, line, uiPalette().ink);
 
   std::snprintf(line, sizeof line, " len last=%lu max=%lu",
                 static_cast<unsigned long>(d.live_len_last),
                 static_cast<unsigned long>(d.live_len_max));
-  drawRowText(5, line, C_INK);
+  drawRowText(5, line, uiPalette().ink);
 
   feed::fmtInt(d.minute_v_last, b1, sizeof b1);
   std::snprintf(line, sizeof line, "min  n=%lu v=%s vbad=%lu",
                 static_cast<unsigned long>(d.minute_n), b1,
                 static_cast<unsigned long>(d.minute_v_bad));
-  drawRowText(6, line, C_INK);
+  drawRowText(6, line, uiPalette().ink);
 
   std::snprintf(line, sizeof line, " gap last=%lu min=%lu",
                 static_cast<unsigned long>(d.minute_gap_last),
                 static_cast<unsigned long>(d.minute_gap_min));
-  drawRowText(7, line, C_INK);
+  drawRowText(7, line, uiPalette().ink);
 
   std::snprintf(line, sizeof line, " gap max=%lu off=%lu",
                 static_cast<unsigned long>(d.minute_gap_max),
                 static_cast<unsigned long>(d.minute_gap_off));
-  drawRowText(8, line, C_INK);
+  drawRowText(8, line, uiPalette().ink);
 
   std::snprintf(line, sizeof line, " len last=%lu max=%lu",
                 static_cast<unsigned long>(d.minute_len_last),
                 static_cast<unsigned long>(d.minute_len_max));
-  drawRowText(9, line, C_INK);
+  drawRowText(9, line, uiPalette().ink);
 
   feed::fmtInt(d.minute_points_last, b1, sizeof b1);
   feed::fmtInt(d.minute_interval_last, b2, sizeof b2);
   std::snprintf(line, sizeof line, " pts=%s int=%s full=%d", b1, b2,
                 d.minute_full_last ? 1 : 0);
-  drawRowText(10, line, C_INK);
+  drawRowText(10, line, uiPalette().ink);
 
   std::snprintf(line, sizeof line, " dsk=%u/%u shape=%lu part=%lu",
                 static_cast<unsigned>(d.minute_disk_count_last),
                 static_cast<unsigned>(d.minute_disk_total_last),
                 static_cast<unsigned long>(d.minute_shape_bad),
                 static_cast<unsigned long>(d.minute_shape_partial));
-  drawRowText(11, line, C_INK);
+  drawRowText(11, line, uiPalette().ink);
 
   std::snprintf(line, sizeof line, "order ok=%lu bad=%lu",
                 static_cast<unsigned long>(d.order_ok),
                 static_cast<unsigned long>(d.order_bad));
-  drawRowText(12, line, C_INK);
+  drawRowText(12, line, uiPalette().ink);
 
   std::snprintf(line, sizeof line, " t-match=%lu t-diff=%lu",
                 static_cast<unsigned long>(d.t_match),
                 static_cast<unsigned long>(d.t_differ));
-  drawRowText(13, line, C_INK);
+  drawRowText(13, line, uiPalette().ink);
 
   drawVerdictRow(14, d);
 }
@@ -270,34 +261,34 @@ void drawSubPage2(const feed::Diag& d, uint32_t ageS) {
 
   std::snprintf(line, sizeof line, "DIAG 2/2  age %lus",
                 static_cast<unsigned long>(ageS));
-  drawRowText(0, line, C_YELLOW);
+  drawRowText(0, line, uiPalette().yellow);
 
   std::snprintf(line, sizeof line, "errors nj=%lu bj=%lu nk=%lu",
                 static_cast<unsigned long>(d.err_not_json),
                 static_cast<unsigned long>(d.err_bad_json),
                 static_cast<unsigned long>(d.err_no_kind));
-  drawRowText(1, line, C_INK);
+  drawRowText(1, line, uiPalette().ink);
 
   std::snprintf(line, sizeof line, " ovf=%lu other=%lu empty=%lu",
                 static_cast<unsigned long>(d.overflow_n),
                 static_cast<unsigned long>(d.other_n),
                 static_cast<unsigned long>(d.empty_n));
-  drawRowText(2, line, C_INK);
+  drawRowText(2, line, uiPalette().ink);
 
-  drawRowText(3, "noval", C_YELLOW);
+  drawRowText(3, "noval", uiPalette().yellow);
   formatMaskRows(d.noval_mask_last, r1, sizeof r1, r2, sizeof r2);
-  drawRowText(4, r1, C_INK);
-  drawRowText(5, r2, C_INK);
+  drawRowText(4, r1, uiPalette().ink);
+  drawRowText(5, r2, uiPalette().ink);
 
-  drawRowText(6, "any", C_YELLOW);
+  drawRowText(6, "any", uiPalette().yellow);
   formatMaskRows(d.noval_mask_any, r1, sizeof r1, r2, sizeof r2);
-  drawRowText(7, r1, C_INK);
-  drawRowText(8, r2, C_INK);
+  drawRowText(7, r1, uiPalette().ink);
+  drawRowText(8, r2, uiPalette().ink);
 
-  drawRowText(9, "zero", C_YELLOW);
+  drawRowText(9, "zero", uiPalette().yellow);
   formatMaskRows(d.zero_mask_last, r1, sizeof r1, r2, sizeof r2);
-  drawRowText(10, r1, C_INK);
-  drawRowText(11, r2, C_INK);
+  drawRowText(10, r1, uiPalette().ink);
+  drawRowText(11, r2, uiPalette().ink);
 
   char f0[16], f1[16], f2[16];
   feed::fmtInt(d.fan_rpm_last[0], f0, sizeof f0);
@@ -305,15 +296,15 @@ void drawSubPage2(const feed::Diag& d, uint32_t ageS) {
   feed::fmtInt(d.fan_rpm_last[2], f2, sizeof f2);
   std::snprintf(line, sizeof line, "fans %u: %s/%s/%s",
                 static_cast<unsigned>(d.fan_count_last), f0, f1, f2);
-  drawRowText(12, line, C_INK);
+  drawRowText(12, line, uiPalette().ink);
 
-  drawRowText(13, "tap page = 1/2   tap footer = back", C_MUTED);
-  drawRowText(14, "", C_BG);
+  drawRowText(13, "tap page = 1/2   tap footer = back", uiPalette().muted);
+  drawRowText(14, "", uiPalette().bg);
 }
 
 }  // namespace
 
-void diagViewClear() { tft.fillRect(PAGE_X, PAGE_Y, PAGE_W, PAGE_H, C_BG); }
+void diagViewClear() { tft.fillRect(PAGE_X, PAGE_Y, PAGE_W, PAGE_H, uiPalette().bg); }
 
 void diagViewDraw(const feed::Diag& d, uint32_t nowMs, uint8_t subPage) {
   const uint32_t ageS = (nowMs - d.reset_ms_) / 1000u;

@@ -1,5 +1,8 @@
 #include "ui_icons.h"
 
+#include "controls.h"
+#include "ui_text.h"
+
 #include <math.h>
 
 void uiRoundRect(TFT_eSPI& gfx, int32_t x, int32_t y, int32_t w, int32_t h,
@@ -36,12 +39,14 @@ void uiWifiIcon(TFT_eSPI& gfx, int32_t cx, int32_t cy, uint16_t color, uint16_t 
   gfx.drawSpot(static_cast<float>(cx), static_cast<float>(y0), 1.0f, color, bg);
 }
 
-void uiHomeIcon(TFT_eSPI& gfx, int32_t oy, uint16_t ink, uint16_t bg) {
-  gfx.drawWideLine(6, 13 + oy, 12, 7 + oy, 2.0f, ink, bg);
-  gfx.drawWideLine(12, 7 + oy, 18, 13 + oy, 2.0f, ink, bg);
-  gfx.drawRect(7, 12 + oy, 11, 10, ink);
-  gfx.drawRect(8, 13 + oy, 9, 8, ink);
-  gfx.fillRect(11, 16 + oy, 3, 6, bg);
+// บ้านในกรอบ 16x14 กึ่งกลาง (cx, cy): หลังคา ผนัง พื้น เส้น 2 px และประตูทึบ
+void uiHomeIcon(TFT_eSPI& gfx, int32_t cx, int32_t cy, uint16_t color, uint16_t bg) {
+  gfx.drawWideLine(cx - 7, cy - 1, cx, cy - 6, 2.0f, color, bg);
+  gfx.drawWideLine(cx, cy - 6, cx + 7, cy - 1, 2.0f, color, bg);
+  gfx.drawWideLine(cx - 5, cy - 1, cx - 5, cy + 6, 2.0f, color, bg);
+  gfx.drawWideLine(cx + 5, cy - 1, cx + 5, cy + 6, 2.0f, color, bg);
+  gfx.drawWideLine(cx - 5, cy + 6, cx + 5, cy + 6, 2.0f, color, bg);
+  gfx.fillSmoothRoundRect(cx - 2, cy + 1, 4, 6, 1, color, bg);
 }
 
 void uiThemeIcon(TFT_eSPI& gfx, int32_t cx, int32_t cy, uint16_t color, uint16_t bg) {
@@ -74,4 +79,12 @@ void uiAiGlyph(TFT_eSPI& gfx, int32_t cx, int32_t cy, uint16_t color, uint16_t b
   gfx.drawWedgeLine(x, y, x - 4.5f, y, 1.8f, 0.2f, color, bg);
   gfx.drawWedgeLine(x, y, x + 4.5f, y, 1.8f, 0.2f, color, bg);
   gfx.fillRect(cx - 1, cy - 1, 2, 2, color);  // ขอบของแฉกถัดไปไม่กัดกลางดาว
+}
+
+void uiFooterDate(TFT_eSPI& gfx, int32_t y, const char* date, uint16_t ink, uint16_t bg) {
+  gfx.fillRect(0, y, gfx.width(), FOOT_H, bg);
+  gfx.setTextPadding(0);
+  gfx.setTextDatum(TL_DATUM);
+  gfx.setTextColor(ink, bg);
+  uiDrawString(gfx, date, 4, y + 3, Face::Small);
 }

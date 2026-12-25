@@ -10,6 +10,7 @@ struct UiState {
   uint32_t epochNow;        // เวลาปัจจุบัน (คำนวณจาก now ที่ PC ส่ง + millis)
   uint32_t secsSinceFrame;  // วินาทีนับจาก snapshot ล่าสุด
   bool linkStale;           // ไม่ได้รับข้อมูลนานเกินกำหนด
+  const char* date;         // บรรทัดล่างสุด
 };
 
 void uiBegin();
@@ -20,9 +21,6 @@ int uiPageCount();
 
 // ต้องเรียกหลัง tft.setRotation(): ปรับขนาดจอ/เลย์เอาต์ แล้ววาดใหม่ทั้งจอในรอบถัดไป
 void uiOrientationChanged();
-
-// แตะในแถบบน (พิกัดหลังแปลงตามทิศจอแล้ว): ปุ่ม pause/ธีม/หมุนจอ หรือไม่โดนปุ่มใด
-HeaderHit uiHeaderHit(int x, int y);
 
 void uiSetLightTheme(bool light);  // วาดใหม่ทั้งจอในรอบถัดไป
 bool uiLightTheme();

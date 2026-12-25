@@ -385,69 +385,69 @@ static void test_link_portal_success_closes_after_10s(void) {
 }
 
 // ======================== pageHit (§5, §11.11) ========================
-// Setup visible x 8-155 y 190-232 ; Forget x 164-311 y 190-232 ; slack 3 px inclusive on all sides.
+// PHASE12 §4.5: buttons y 178-221 (x unchanged: Setup 8-155, Forget 164-311); slack 3 px inclusive -> y 175-224.
 static void test_pagehit_setup_inside_and_edges(void) {
-    TEST_ASSERT_TRUE(pageHit(80, 210) == PageHit::Setup);
-    TEST_ASSERT_TRUE(pageHit(8, 190) == PageHit::Setup);
-    TEST_ASSERT_TRUE(pageHit(155, 232) == PageHit::Setup);
-    TEST_ASSERT_TRUE(pageHit(5, 187) == PageHit::Setup);        // slack corners
-    TEST_ASSERT_TRUE(pageHit(158, 187) == PageHit::Setup);
-    TEST_ASSERT_TRUE(pageHit(5, 235) == PageHit::Setup);
-    TEST_ASSERT_TRUE(pageHit(158, 235) == PageHit::Setup);
+    TEST_ASSERT_TRUE(pageHit(80, 200) == PageHit::Setup);
+    TEST_ASSERT_TRUE(pageHit(8, 178) == PageHit::Setup);
+    TEST_ASSERT_TRUE(pageHit(155, 221) == PageHit::Setup);
+    TEST_ASSERT_TRUE(pageHit(5, 175) == PageHit::Setup);        // slack corners
+    TEST_ASSERT_TRUE(pageHit(158, 175) == PageHit::Setup);
+    TEST_ASSERT_TRUE(pageHit(5, 224) == PageHit::Setup);
+    TEST_ASSERT_TRUE(pageHit(158, 224) == PageHit::Setup);
 }
 static void test_pagehit_setup_just_outside(void) {
-    TEST_ASSERT_TRUE(pageHit(4, 210) == PageHit::None);
-    TEST_ASSERT_TRUE(pageHit(80, 186) == PageHit::None);
-    TEST_ASSERT_TRUE(pageHit(80, 236) == PageHit::None);
-    TEST_ASSERT_TRUE(pageHit(4, 187) == PageHit::None);
-    TEST_ASSERT_TRUE(pageHit(158, 236) == PageHit::None);
+    TEST_ASSERT_TRUE(pageHit(4, 200) == PageHit::None);
+    TEST_ASSERT_TRUE(pageHit(80, 174) == PageHit::None);
+    TEST_ASSERT_TRUE(pageHit(80, 225) == PageHit::None);
+    TEST_ASSERT_TRUE(pageHit(4, 175) == PageHit::None);
+    TEST_ASSERT_TRUE(pageHit(158, 225) == PageHit::None);
 }
 static void test_pagehit_forget_inside_and_edges(void) {
-    TEST_ASSERT_TRUE(pageHit(240, 210) == PageHit::Forget);
-    TEST_ASSERT_TRUE(pageHit(164, 190) == PageHit::Forget);
-    TEST_ASSERT_TRUE(pageHit(311, 232) == PageHit::Forget);
-    TEST_ASSERT_TRUE(pageHit(161, 187) == PageHit::Forget);
-    TEST_ASSERT_TRUE(pageHit(314, 187) == PageHit::Forget);
-    TEST_ASSERT_TRUE(pageHit(161, 235) == PageHit::Forget);
-    TEST_ASSERT_TRUE(pageHit(314, 235) == PageHit::Forget);
+    TEST_ASSERT_TRUE(pageHit(240, 200) == PageHit::Forget);
+    TEST_ASSERT_TRUE(pageHit(164, 178) == PageHit::Forget);
+    TEST_ASSERT_TRUE(pageHit(311, 221) == PageHit::Forget);
+    TEST_ASSERT_TRUE(pageHit(161, 175) == PageHit::Forget);
+    TEST_ASSERT_TRUE(pageHit(314, 175) == PageHit::Forget);
+    TEST_ASSERT_TRUE(pageHit(161, 224) == PageHit::Forget);
+    TEST_ASSERT_TRUE(pageHit(314, 224) == PageHit::Forget);
 }
 static void test_pagehit_forget_just_outside(void) {
-    TEST_ASSERT_TRUE(pageHit(315, 210) == PageHit::None);
-    TEST_ASSERT_TRUE(pageHit(240, 186) == PageHit::None);
-    TEST_ASSERT_TRUE(pageHit(240, 236) == PageHit::None);
-    TEST_ASSERT_TRUE(pageHit(160, 210) == PageHit::None);       // gap 159-160
-    TEST_ASSERT_TRUE(pageHit(159, 210) == PageHit::None);
+    TEST_ASSERT_TRUE(pageHit(315, 200) == PageHit::None);
+    TEST_ASSERT_TRUE(pageHit(240, 174) == PageHit::None);
+    TEST_ASSERT_TRUE(pageHit(240, 225) == PageHit::None);
+    TEST_ASSERT_TRUE(pageHit(160, 200) == PageHit::None);       // gap 159-160
+    TEST_ASSERT_TRUE(pageHit(159, 200) == PageHit::None);
 }
 static void test_pagehit_gap_and_elsewhere(void) {
-    for (int y = 187; y <= 235; y += 8) {
+    for (int y = 175; y <= 224; y += 7) {
         TEST_ASSERT_TRUE(pageHit(159, y) == PageHit::None);
         TEST_ASSERT_TRUE(pageHit(160, y) == PageHit::None);
     }
     TEST_ASSERT_TRUE(pageHit(0, 0) == PageHit::None);
     TEST_ASSERT_TRUE(pageHit(160, 100) == PageHit::None);
     TEST_ASSERT_TRUE(pageHit(-1, -1) == PageHit::None);
-    TEST_ASSERT_TRUE(pageHit(1000, 210) == PageHit::None);
+    TEST_ASSERT_TRUE(pageHit(1000, 200) == PageHit::None);
     TEST_ASSERT_TRUE(pageHit(80, 1000) == PageHit::None);
 }
 static void test_sethit_cancel(void) {
-    TEST_ASSERT_TRUE(setupHit(160, 210) == SetupHit::Cancel);
-    TEST_ASSERT_TRUE(setupHit(8, 190) == SetupHit::Cancel);
-    TEST_ASSERT_TRUE(setupHit(311, 232) == SetupHit::Cancel);
-    TEST_ASSERT_TRUE(setupHit(5, 187) == SetupHit::Cancel);
-    TEST_ASSERT_TRUE(setupHit(314, 187) == SetupHit::Cancel);
-    TEST_ASSERT_TRUE(setupHit(5, 235) == SetupHit::Cancel);
-    TEST_ASSERT_TRUE(setupHit(314, 235) == SetupHit::Cancel);
-    TEST_ASSERT_TRUE(setupHit(159, 210) == SetupHit::Cancel);   // no gap: one wide button
-    TEST_ASSERT_TRUE(setupHit(160, 210) == SetupHit::Cancel);
+    TEST_ASSERT_TRUE(setupHit(160, 200) == SetupHit::Cancel);
+    TEST_ASSERT_TRUE(setupHit(8, 178) == SetupHit::Cancel);
+    TEST_ASSERT_TRUE(setupHit(311, 221) == SetupHit::Cancel);
+    TEST_ASSERT_TRUE(setupHit(5, 175) == SetupHit::Cancel);
+    TEST_ASSERT_TRUE(setupHit(314, 175) == SetupHit::Cancel);
+    TEST_ASSERT_TRUE(setupHit(5, 224) == SetupHit::Cancel);
+    TEST_ASSERT_TRUE(setupHit(314, 224) == SetupHit::Cancel);
+    TEST_ASSERT_TRUE(setupHit(159, 200) == SetupHit::Cancel);   // no gap: one wide button
+    TEST_ASSERT_TRUE(setupHit(160, 200) == SetupHit::Cancel);
 }
 static void test_sethit_outside(void) {
-    TEST_ASSERT_TRUE(setupHit(4, 210) == SetupHit::None);
-    TEST_ASSERT_TRUE(setupHit(315, 210) == SetupHit::None);
-    TEST_ASSERT_TRUE(setupHit(160, 186) == SetupHit::None);
-    TEST_ASSERT_TRUE(setupHit(160, 236) == SetupHit::None);
+    TEST_ASSERT_TRUE(setupHit(4, 200) == SetupHit::None);
+    TEST_ASSERT_TRUE(setupHit(315, 200) == SetupHit::None);
+    TEST_ASSERT_TRUE(setupHit(160, 174) == SetupHit::None);
+    TEST_ASSERT_TRUE(setupHit(160, 225) == SetupHit::None);
     TEST_ASSERT_TRUE(setupHit(0, 0) == SetupHit::None);         // no header on this page
     TEST_ASSERT_TRUE(setupHit(10, 10) == SetupHit::None);
-    TEST_ASSERT_TRUE(setupHit(-1, 210) == SetupHit::None);
+    TEST_ASSERT_TRUE(setupHit(-1, 200) == SetupHit::None);
 }
 
 static void test_parse_pass_null_is_bad_only_omitted_is_open(void) {

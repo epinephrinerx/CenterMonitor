@@ -3,7 +3,7 @@
 #include "../ui_icons.h"
 #include "../ui_text.h"
 #include "logos.h"
-// HEADER_H, BODY_Y, BTN_*, CLOCK_W และพิกัดปุ่มใช้ค่าจาก controls.h (ค่าเดียวกับที่ headerHit ใช้)
+// HEADER_H, BODY_Y, BTN_*, CLOCK_W และพิกัดปุ่มใช้ค่าจาก controls.h (ค่าเดียวกับที่ hdrHit ใช้)
 
 extern TFT_eSPI tft;
 
@@ -25,7 +25,8 @@ const char* const CAT_TITLE[CAT_COUNT] = {"Session", "Weekly", "Other"};
 
 // ขนาดจอเปลี่ยนตามทิศ: แนวนอน 320x240, แนวตั้ง 240x320 (อัปเดตใน uiOrientationChanged)
 int W = 320, H = 240;
-int BODY_H = 240 - BODY_Y;
+int BODY_H = 240 - BODY_Y - FOOT_H;
+char footDate[24] = "";  // วันที่ที่วาดไว้; "" = ต้องวาดใหม่
 
 // ใต้วงโค้ง: ชื่อ service (ฟอนต์ 4) + ชื่อย่อยของหน้าต่าง (ฟอนต์ 2, มีเมื่อจำเป็น) + นับถอยหลัง (ฟอนต์ 4)
 // + แถบเวลาที่เหลือก่อนรีเซ็ต
@@ -72,14 +73,17 @@ struct Layout {
 TFT_eSprite spr(&tft);
 TFT_eSprite hdr(&tft);
 int sprW = 0, sprH = 0;
-uint8_t pageCat[CAT_COUNT];  // ค่าของ enum Category: 0 Session, 1 Weekly, 2 Other
+// หนึ่งหน้า = (หมวด, ส่วน): แบบ gauge หมวดหนึ่งแบ่งหน้าละไม่เกิน GAUGES_PER_PAGE (R-CM-022)
+constexpr int MAX_PAGES = CAT_COUNT * ((MAX_ITEMS + GAUGES_PER_PAGE - 1) / GAUGES_PER_PAGE);
+uint8_t pageCat[MAX_PAGES];   // ค่าของ enum Category: 0 Session, 1 Weekly, 2 Other
+uint8_t pagePart[MAX_PAGES];  // ส่วนที่ของหมวดนั้น
 int pageCount = 1;
 uint8_t selCat = 0;  // หน้าที่ผู้ใช้เลือก: เปลี่ยนได้ทางเดียวด้วย uiNextPage/uiSelectCategory
 int page = 0;        // หน้าที่แสดง: คำนวณจาก selCat ใน buildPages ทุกรอบ
 bool paused = false;
 uint8_t displayStyle = STYLE_GAUGE;
 bool snapSeen = false;  // รอบวาดล่าสุดมี snapshot หรือไม่ (uiShowingData)
-int lastDrawnKey = -1;  // หน้า + จำนวนรายการ + มีบรรทัดย่อยไหม + รูปแบบ (style): ((page * 32 + n) * 2 + hasSub) * 2 + displayStyle; เปลี่ยนเมื่อไรต้องล้างพื้นที่ทั้งหมด
+int lastDrawnKey = -1;  // หมวด, ส่วน, จำนวนที่วาด, hasSub, bars: (((cat * 8 + part) * 16 + n) * 2 + hasSub) * 2 + bars; เปลี่ยนเมื่อไรต้องล้างพื้นที่ทั้งหมด
 
 // หา word ใน s แบบไม่สนตัวพิมพ์ คืนตำแหน่งหรือ nullptr
 const char* findNoCase(const char* s, const char* word) {
@@ -98,6 +102,8 @@ Category categoryOf(const QuotaWindow& w) {
 
 bool hasData(const Provider& p) { return !p.err[0] && p.count > 0; }
 
+int collectItems(const Snapshot& s, Category cat, Item* out);
+
 // หาว่ามีหน้าไหนบ้าง เรียงตาม Session, Weekly, อื่น ๆ
 // แก้เฉพาะหน้าที่แสดง (page) ห้ามแก้ selCat: หน้าที่ผู้ใช้เลือกหายชั่วคราวแสดงหน้าแรกแทน
 // แล้วกลับมาแสดงหน้าเดิมเมื่อหน้านั้นมีข้อมูลอีก (มีผลจริงตอน pause เพราะไม่ pause จะเปลี่ยนหน้าเอง)
@@ -106,11 +112,24 @@ void buildPages(const Snapshot* s) {
   if (s)
     for (int i = 0; i < s->count; i++)
       for (int j = 0; j < s->p[i].count; j++) present[categoryOf(s->p[i].w[j])] = true;
+  const uint8_t prevCat = pageCat[page], prevPart = pagePart[page];
+  const bool any = present[CAT_SESSION] || present[CAT_WEEKLY] || present[CAT_OTHER];
+  // ไม่มีหน้าต่างเลย: หมวด Session แสดงเหตุผลของแต่ละ service
+  if (!any) present[CAT_SESSION] = true;
   pageCount = 0;
-  for (int c = 0; c < CAT_COUNT; c++)
-    if (present[c]) pageCat[pageCount++] = (uint8_t)c;
-  if (pageCount == 0) pageCat[pageCount++] = CAT_SESSION;  // ไม่มีหน้าต่างเลย: หน้าเดียวแสดงเหตุผลของแต่ละ service
-  page = pageIndexFor(pageCat, pageCount, selCat);
+  for (int c = 0; c < CAT_COUNT; c++) {
+    if (!present[c]) continue;
+    int parts = 1;
+    if (displayStyle == STYLE_GAUGE && s) {
+      Item items[MAX_ITEMS];
+      parts = gaugePageCount(collectItems(*s, (Category)c, items));
+    }
+    for (int k = 0; k < parts; k++, pageCount++) {
+      pageCat[pageCount] = (uint8_t)c;
+      pagePart[pageCount] = (uint8_t)k;
+    }
+  }
+  page = pageKeep(pageCat, pagePart, pageCount, prevCat, prevPart, selCat);
 }
 
 void subLabel(const QuotaWindow& w, Category cat, char* out, size_t n);
@@ -173,7 +192,7 @@ void subLabel(const QuotaWindow& w, Category cat, char* out, size_t n) {
 Layout computeLayout(int n, bool hasSub) {
   Layout best{};
   const int capH = captionHeight(hasSub);
-  for (int cols = 1; cols <= min(n, 4); cols++) {
+  for (int cols = 1; cols <= min(n, 6); cols++) {
     Layout L{};
     L.n = n;
     L.cols = cols;
@@ -284,17 +303,19 @@ void drawCountdown(TFT_eSprite& s, uint32_t reset, uint32_t now, bool thin, int 
   if (thin) {
     // Session: "xh yym zzs" เสมอ ขนาดเดียวกับหน้า Weekly
     s.setTextDatum(TC_DATUM);
+    fitText(s, unit, maxW, Face::Body);
     uiDrawString(s, unit, cx, y + (FONT4_H - FONT2_H) / 2, Face::Body);
   } else {
     // Weekly: แบบเต็มด้วย Title ถ้าพอดี ไม่อย่างนั้น Body
     s.setTextDatum(TC_DATUM);
-    const char* text = uiTextWidth(s, unit, Face::Title) <= maxW
+    char* text = uiTextWidth(s, unit, Face::Title) <= maxW
                            ? unit
                            : (uiTextWidth(s, compact, Face::Title) <= maxW ? compact : nullptr);
     if (text) {
       uiDrawString(s, text, cx, y, Face::Title);
     } else {
       text = uiTextWidth(s, unit, Face::Body) <= maxW ? unit : compact;
+      fitText(s, text, maxW, Face::Body);
       uiDrawString(s, text, cx, y + (FONT4_H - FONT2_H) / 2, Face::Body);
     }
   }
@@ -336,28 +357,28 @@ void drawHeader(const UiState& st) {
     }
   }
   hdr.fillSprite(cc.frame);
-  uiHomeIcon(hdr, 0, cc.hdrInk2, cc.frame);
   hdr.setTextDatum(ML_DATUM);
   hdr.setTextColor(cc.hdrInk, cc.frame);
   // ชื่อหมวดต้องจบก่อนปุ่ม WiFi และเหลือที่ให้สถานะ/จุดหน้า: Title → Body → ตัดท้าย
-  const int right = wifiBtnX(W) - 4;
-  // ที่ที่ต้องเหลือหลังชื่อหมวด: สถานะเต็มคำด้วยฟอนต์ Small หรือจุดหน้า
+  const int right = hdrBtnX(W, HDR_AI_N, 0) - 4;
+  // ที่ที่ต้องเหลือหลังชื่อหมวด (มีสิทธิ์ก่อนชื่อ): สถานะเต็มคำด้วยฟอนต์ Small หรือจุดหน้า
   char status[24] = "";
   if (!st.snap) strlcpy(status, "waiting", sizeof status);
   else if (st.linkStale) snprintf(status, sizeof status, "stale %lum", (unsigned long)(st.secsSinceFrame / 60));
   int need = 0;
   if (status[0]) need = max(12, (int)uiTextWidth(hdr, status, Face::Small));
-  else if (pageCount > 1) need = max(12, 8 * pageCount);
+  else if (pageCount > 1) need = max(12, 6 * pageCount);
   char title[12];
   strlcpy(title, st.snap ? CAT_TITLE[(Category)pageCat[page]] : "AIMonitor", sizeof title);
   Face titleFace = Face::Title;
   const int titleW = uiTextWidth(hdr, title, titleFace);
-  if (30 + titleW > right || right - (30 + titleW + 4) < need) {
+  if (6 + titleW > right || right - (6 + titleW + 4) < need) {
     titleFace = Face::Body;
-    fitText(hdr, title, right - 30, titleFace);
+    // สถานะ/จุดหน้ามีสิทธิ์ก่อนชื่อหมวด: ตัดชื่อให้เหลือที่
+    fitText(hdr, title, need ? right - 6 - 4 - need : right - 6, titleFace);
   }
-  uiDrawString(hdr, title, 30, titleFace == Face::Title ? HEADER_H / 2 + 1 : HEADER_H / 2, titleFace);
-  const int titleRight = 30 + uiTextWidth(hdr, title, titleFace) + 4;
+  uiDrawString(hdr, title, 6, titleFace == Face::Title ? HEADER_H / 2 + 1 : HEADER_H / 2, titleFace);
+  const int titleRight = 6 + uiTextWidth(hdr, title, titleFace) + 4;
 
   char buf[32];
   hdr.setTextDatum(MR_DATUM);
@@ -369,18 +390,23 @@ void drawHeader(const UiState& st) {
     uiDrawString(hdr, buf, W - 6, HEADER_H / 2, Face::Body);
   }
 
-  // ปุ่ม WiFi + pause + ปุ่มสลับธีม + ปุ่มหมุนจอ (พิกัดเดียวกับ headerHit ใน controls.h)
-  uiRoundRect(hdr, wifiBtnX(W), BTN_Y, BTN_W, BTN_H, 4, cc.hdrTrack, cc.frame);
-  uiWifiIcon(hdr, wifiBtnX(W) + BTN_W / 2, HEADER_H / 2, cc.hdrInk2, cc.frame);
-  uiRoundRect(hdr, pauseBtnX(W), BTN_Y, BTN_W, BTN_H, 4, cc.hdrTrack, cc.frame);
-  if (paused) uiPlayIcon(hdr, pauseBtnX(W) + BTN_W / 2, HEADER_H / 2, cc.hdrInk2);
-  else uiPauseIcon(hdr, pauseBtnX(W) + BTN_W / 2, HEADER_H / 2, cc.hdrInk2, cc.frame);
-  uiRoundRect(hdr, themeBtnX(W), BTN_Y, BTN_W, BTN_H, 4, cc.hdrTrack, cc.frame);
-  uiThemeIcon(hdr, themeBtnX(W) + BTN_W / 2, HEADER_H / 2, cc.hdrInk2, cc.frame);
-  uiRoundRect(hdr, rotateBtnX(W), BTN_Y, BTN_W, BTN_H, 4, cc.hdrTrack, cc.frame);
-  uiRotateIcon(hdr, rotateBtnX(W) + BTN_W / 2, HEADER_H / 2, cc.hdrInk2, cc.frame);
+  // ปุ่ม Home, WiFi, pause, ธีม, หมุนจอ (พิกัดเดียวกับ hdrHit ใน controls.h)
+  for (int i = 0; i < HDR_AI_N; i++) {
+    const int x = hdrBtnX(W, HDR_AI_N, i), cx = x + BTN_W / 2, cy = HEADER_H / 2;
+    uiRoundRect(hdr, x, BTN_Y, BTN_W, BTN_H, 4, cc.hdrTrack, cc.frame);
+    switch (HDR_AI[i]) {
+      case HdrBtn::Home: uiHomeIcon(hdr, cx, cy, cc.hdrInk2, cc.frame); break;
+      case HdrBtn::Wifi: uiWifiIcon(hdr, cx, cy, cc.hdrInk2, cc.frame); break;
+      case HdrBtn::Pause:
+        if (paused) uiPlayIcon(hdr, cx, cy, cc.hdrInk2);
+        else uiPauseIcon(hdr, cx, cy, cc.hdrInk2, cc.frame);
+        break;
+      case HdrBtn::Theme: uiThemeIcon(hdr, cx, cy, cc.hdrInk2, cc.frame); break;
+      default: uiRotateIcon(hdr, cx, cy, cc.hdrInk2, cc.frame); break;
+    }
+  }
 
-  // ข้อความสถานะ/จุดบอกหน้า อยู่กึ่งกลางระหว่างชื่อหน้ากับปุ่ม WiFi
+  // ข้อความสถานะ/จุดบอกหน้า อยู่กึ่งกลางระหว่างชื่อหน้ากับปุ่ม Home
   const int mid = (titleRight + right) / 2;
   const int room = right - titleRight;
   hdr.setTextDatum(MC_DATUM);
@@ -389,28 +415,27 @@ void drawHeader(const UiState& st) {
   } else if (!st.snap) {
     hdr.setTextColor(cc.hdrInk2, cc.frame);
     const Face f = uiTextWidth(hdr, status, Face::Body) <= room ? Face::Body : Face::Small;
-    if (f == Face::Small) fitText(hdr, status, room, f);
-    uiDrawString(hdr, status, mid, HEADER_H / 2, f);
+    if (uiTextWidth(hdr, status, f) <= room) uiDrawString(hdr, status, mid, HEADER_H / 2, f);
   } else if (st.linkStale) {
     snprintf(buf, sizeof buf, "no update %lum", (unsigned long)(st.secsSinceFrame / 60));
     hdr.setTextColor(C_SEV[SEV_VERY_HIGH], cc.frame);
-    Face f = uiTextWidth(hdr, buf, Face::Body) <= room ? Face::Body : Face::Small;
-    if (f == Face::Small) {
-      snprintf(buf, sizeof buf, "stale %lum", (unsigned long)(st.secsSinceFrame / 60));
-      f = uiTextWidth(hdr, buf, Face::Body) <= room ? Face::Body : Face::Small;
-      if (f == Face::Small) fitText(hdr, buf, room, f);
+    Face f = Face::Body;
+    if (uiTextWidth(hdr, buf, f) > room) {
+      strlcpy(buf, status, sizeof buf);  // "stale Xm"
+      if (uiTextWidth(hdr, buf, f) > room) f = Face::Small;
     }
-    uiDrawString(hdr, buf, mid, HEADER_H / 2, f);
-  } else if (pageCount > 1 && room >= 8 * pageCount) {
+    if (uiTextWidth(hdr, buf, f) <= room) uiDrawString(hdr, buf, mid, HEADER_H / 2, f);
+  } else if (pageCount > 1 && room >= 6 * pageCount) {
     int dx = min(12, room / pageCount), x = mid - (pageCount - 1) * dx / 2;
     for (int i = 0; i < pageCount; i++, x += dx)
-      hdr.fillSmoothCircle(x, HEADER_H / 2, i == page ? 4 : 3, i == page ? cc.hdrInk : cc.hdrTrack, cc.frame);
+      hdr.fillSmoothCircle(x, HEADER_H / 2, dx < 8 ? 2 : (i == page ? 4 : 3), i == page ? cc.hdrInk : cc.hdrTrack,
+                           cc.frame);
   }
   hdr.pushSprite(0, 0);
 }
 
 void drawMessage(const char* msg, uint16_t color) {
-  tft.fillRect(0, HEADER_H, W, H - HEADER_H, cc.bg);
+  tft.fillRect(0, HEADER_H, W, footY(H) - HEADER_H, cc.bg);
   tft.setTextDatum(MC_DATUM);
   tft.setTextColor(color, cc.bg);
   uiDrawString(tft, msg, W / 2, BODY_Y + BODY_H / 2, Face::Body);
@@ -445,7 +470,9 @@ void drawGauge(const Provider& p, const QuotaWindow* w, Category cat, const Layo
   if (w && w->hasPct) snprintf(buf, sizeof buf, "%d%%", (int)(w->pct + 0.5f));
   else strlcpy(buf, "--", sizeof buf);
   spr.setTextColor(w && w->hasPct ? cc.ink : cc.muted, cc.bg);
-  const Face numFace = d >= 120 ? Face::NumBig : (d >= 70 ? Face::Num : Face::Body);
+  Face numFace = d >= 120 ? Face::NumBig : (d >= 70 ? Face::Num : Face::Body);
+  // วงแคบ: ตัวเลขไม่พอในวงด้านใน → Small (ไม่ตัดตัวเลข)
+  if (numFace == Face::Body && uiTextWidth(spr, buf, numFace) > 2 * (r - thick) - 2) numFace = Face::Small;
   uiDrawString(spr, buf, cx, cy, numFace);
 
   // สถานะใต้ตัวเลข (ช่องว่างด้านล่างของวงโค้ง)
@@ -620,10 +647,10 @@ void drawBarRow(const Provider& p, const QuotaWindow* w, Category cat, const Bar
 }
 
 void drawWaiting() {
-  tft.fillRect(0, HEADER_H, W, H - HEADER_H, cc.bg);
+  tft.fillRect(0, HEADER_H, W, footY(H) - HEADER_H, cc.bg);
   tft.setTextDatum(MC_DATUM);
   tft.setTextColor(cc.ink2, cc.bg);
-  const int cy = HEADER_H + (H - HEADER_H) / 2;
+  const int cy = BODY_Y + BODY_H / 2;
   if (uiTextWidth(tft, "Waiting for AIMonitor", Face::Title) <= W - 12) {
     uiDrawString(tft, "Waiting for AIMonitor", W / 2, cy - 14, Face::Title);
   } else {
@@ -639,7 +666,7 @@ void drawWaiting() {
 void uiBegin() {
   W = tft.width();
   H = tft.height();
-  BODY_H = H - BODY_Y;
+  BODY_H = H - BODY_Y - FOOT_H;
 }
 
 void uiReleaseSprites() {
@@ -649,25 +676,25 @@ void uiReleaseSprites() {
   hdr.deleteSprite();
   sprW = sprH = 0;
   lastDrawnKey = -1;
+  footDate[0] = 0;
 }
 
 void uiOrientationChanged() {
   W = tft.width();
   H = tft.height();
-  BODY_H = H - BODY_Y;
+  BODY_H = H - BODY_Y - FOOT_H;
   uiRelease(hdr);
   hdr.deleteSprite();  // ความกว้างแถบบนเปลี่ยน สร้างใหม่ในรอบวาดถัดไป
   lastDrawnKey = -1;   // บังคับวาดใหม่ทั้งหน้า
+  footDate[0] = 0;
   // Defer TFT writes until uiRender() is called for the visible screen.
 }
-
-// แตะในแถบบน: ใช้ตาราง hit จาก controls.h กับความกว้างจอปัจจุบัน
-HeaderHit uiHeaderHit(int x, int y) { return headerHit(x, y, W); }
 
 void uiSetLightTheme(bool light) {
   lightTheme = light;
   cc = light ? THEME_LIGHT : THEME_DARK;
   lastDrawnKey = -1;  // วาดใหม่ทั้งจอด้วยสีใหม่
+  footDate[0] = 0;
 }
 
 bool uiLightTheme() { return lightTheme; }
@@ -708,6 +735,11 @@ void uiRender(const UiState& st) {
   buildPages(st.snap);
   snapSeen = st.snap != nullptr;
   drawHeader(st);
+  // การล้างเนื้อหาจบเหนือบรรทัดนี้ จึงวาดเฉพาะเมื่อวันที่เปลี่ยนหรือถูกสั่งวาดใหม่
+  if (strcmp(footDate, st.date) != 0) {
+    strlcpy(footDate, st.date, sizeof footDate);
+    uiFooterDate(tft, footY(H), st.date, cc.muted, cc.bg);
+  }
 
   if (!st.snap) {
     if (lastDrawnKey != -2) drawWaiting();
@@ -721,8 +753,15 @@ void uiRender(const UiState& st) {
   }
 
   const Category cat = (Category)pageCat[page];
-  Item items[MAX_ITEMS];
-  const int n = collectItems(*st.snap, cat, items);
+  Item all[MAX_ITEMS];
+  int n = collectItems(*st.snap, cat, all);
+  const Item* items = all;
+  if (displayStyle == STYLE_GAUGE) {  // รวมกรณี fallback เป็นแถบ
+    int start, len;
+    gaugePageSlice(n, pagePart[page], start, len);
+    items = all + start;
+    n = len;
+  }
   bool hasSub = false;
   char sub[24];
   for (int i = 0; i < n && !hasSub; i++) {
@@ -731,11 +770,14 @@ void uiRender(const UiState& st) {
     hasSub = sub[0] != 0;
   }
 
-  const int key = ((page * 32 + n) * 2 + (hasSub ? 1 : 0)) * 2 + displayStyle;
-  if (key != lastDrawnKey) tft.fillRect(0, HEADER_H, W, H - HEADER_H, cc.bg);
+  // gauge ไม่มีที่สำหรับวง → เฟรมนี้วาดแบบแถบ
+  const Layout L = displayStyle == STYLE_BAR ? Layout{} : computeLayout(n, hasSub);
+  const bool bars = displayStyle == STYLE_BAR || L.cols == 0 || L.ring <= 0;
+  const int key = (((cat * 8 + pagePart[page]) * 16 + n) * 2 + (hasSub ? 1 : 0)) * 2 + (bars ? 1 : 0);
+  if (key != lastDrawnKey) tft.fillRect(0, HEADER_H, W, footY(H) - HEADER_H, cc.bg);
   lastDrawnKey = key;
 
-  if (displayStyle == STYLE_BAR) {
+  if (bars) {
     const BarRows B = barRows(n, BODY_H);
     ensureSprite(W, B.rowH);
     if (!sprW) {
@@ -751,8 +793,6 @@ void uiRender(const UiState& st) {
     }
     return;
   }
-
-  const Layout L = computeLayout(n, hasSub);
 
   ensureSprite(L.cellW, L.cellH);
   if (!sprW) {
