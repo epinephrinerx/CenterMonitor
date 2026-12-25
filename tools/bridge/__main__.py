@@ -2,6 +2,7 @@ import argparse
 import ctypes
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -20,6 +21,7 @@ def _parser():
     parser.add_argument("--flash", action="store_true")
     parser.add_argument("--port")
     parser.add_argument("--firmware")
+    parser.add_argument("--autostart", action="store_true", help="started by Windows at login")
     parser.add_argument("--set-autostart", choices=("on", "off"))
     parser.add_argument("--esptool-worker", action="store_true", help=argparse.SUPPRESS)
     return parser
@@ -55,6 +57,90 @@ def _tray_running():
         return False
     kernel.CloseHandle(handle)
     return True
+
+
+_SHOW_EVENT = "CenterMonitorBridgeShowSettings"
+
+
+def _kernel32():
+    return ctypes.WinDLL("kernel32", use_last_error=True) if os.name == "nt" else None
+
+
+def _create_show_event():
+    kernel = _kernel32()
+    if kernel is None:
+        return None
+    kernel.CreateEventW.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_wchar_p)
+    kernel.CreateEventW.restype = ctypes.c_void_p
+    kernel.CloseHandle.argtypes = (ctypes.c_void_p,)
+    kernel.CloseHandle.restype = ctypes.c_int
+    return kernel.CreateEventW(None, False, False, _SHOW_EVENT) or None
+
+
+def _signal_show_event(timeout=1.0):
+    kernel = _kernel32()
+    if kernel is None:
+        return False
+    kernel.OpenEventW.argtypes = (ctypes.c_uint32, ctypes.c_int, ctypes.c_wchar_p)
+    kernel.OpenEventW.restype = ctypes.c_void_p
+    kernel.SetEvent.argtypes = (ctypes.c_void_p,)
+    kernel.SetEvent.restype = ctypes.c_int
+    kernel.CloseHandle.argtypes = (ctypes.c_void_p,)
+    kernel.CloseHandle.restype = ctypes.c_int
+    deadline = time.monotonic() + timeout
+    handle = None
+    while time.monotonic() <= deadline:
+        handle = kernel.OpenEventW(0x0002, False, _SHOW_EVENT)
+        if handle:
+            break
+        time.sleep(min(0.05, max(0, deadline - time.monotonic())))
+    if not handle:
+        return False
+    try:
+        return bool(kernel.SetEvent(handle))
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def _start_show_watcher(handle, on_signal):
+    kernel = _kernel32()
+    stop = threading.Event()
+    kernel.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+    kernel.WaitForSingleObject.restype = ctypes.c_uint32
+    kernel.SetEvent.argtypes = (ctypes.c_void_p,)
+    kernel.SetEvent.restype = ctypes.c_int
+    kernel.CloseHandle.argtypes = (ctypes.c_void_p,)
+    kernel.CloseHandle.restype = ctypes.c_int
+    done = threading.Event()
+
+    def watch():
+        try:
+            while not stop.is_set():
+                result = kernel.WaitForSingleObject(handle, 500)
+                if stop.is_set():
+                    return
+                if result == 0:
+                    on_signal()
+                elif result != 0x102:
+                    return
+        finally:
+            done.set()
+
+    thread = threading.Thread(target=watch, name="SettingsSignal", daemon=True)
+    thread.start()
+    closed = [False]
+
+    def stop_fn():
+        if closed[0]:
+            return
+        stop.set()
+        kernel.SetEvent(handle)
+        thread.join(1.0)
+        if not thread.is_alive():
+            kernel.CloseHandle(handle)
+            closed[0] = True
+
+    return thread, stop_fn
 
 
 def _acquire_mutex():
@@ -110,11 +196,18 @@ def _flash_mode(args):
                                "Another bridge is running. Use its tray menu or close it first.")
         root.destroy()
         return 1
-    window = FlashWindow(None, config.load(), _firmware_dir())
-    window.show(args.port, args.firmware)
-    while window._thread and window._thread.is_alive():
-        time.sleep(0.1)
-    return 0 if window.result is True else 1
+    from .ui_thread import UiThread
+    ui = UiThread()
+    ui.start()
+    window = FlashWindow(None, config.load(), _firmware_dir(), ui=ui)
+    try:
+        if not window.show(args.port, args.firmware):
+            return 1
+        while not window.closed.is_set() and ui.thread is not None and ui.thread.is_alive():
+            window.closed.wait(0.5)
+        return 0 if window.result is True else 1
+    finally:
+        ui.stop()
 
 
 def main(argv=None):
@@ -147,7 +240,8 @@ def main(argv=None):
         _validate(parser, cfg)
     if not args.no_tray and not _acquire_mutex():
         _release_mutex()
-        return 1
+        return 1 if args.autostart else (0 if _signal_show_event() else 1)
+    show_event = _create_show_event() if not args.no_tray else None
     bridge = Bridge(cfg)
     bridge.start()
     if args.no_tray:
@@ -161,6 +255,7 @@ def main(argv=None):
     from .flash_ui import FlashWindow
     from .settings_ui import SettingsWindow
     from .tray import run_tray
+    from .ui_thread import UiThread
     current = config.load()
 
     def save_settings(values):
@@ -170,11 +265,21 @@ def main(argv=None):
         config.save(updated)
         autostart.set_enabled(updated["autostart"], sys.executable)
 
-    settings = SettingsWindow(config.load, save_settings, bridge)
-    flash_window = FlashWindow(bridge, current, _firmware_dir())
+    ui = UiThread()
+    ui.start()
+    settings = SettingsWindow(config.load, save_settings, bridge, ui=ui)
+    flash_window = FlashWindow(bridge, current, _firmware_dir(), ui=ui)
+    stop_watcher = None
+    if show_event:
+        _, stop_watcher = _start_show_watcher(show_event, settings.show)
     try:
+        if not args.autostart:
+            settings.show()
         run_tray(bridge, settings.show, bridge.stop, flash_window.show)
     finally:
+        if stop_watcher:
+            stop_watcher()
+        ui.stop()
         bridge.stop()
         _release_mutex()
 

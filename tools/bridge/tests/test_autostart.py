@@ -93,7 +93,7 @@ def reg():
 def test_enable_writes_quoted_exe(frozen, reg):
     autostart.set_enabled(True, r"C:\Program Files\CenterMonitor\CenterMonitorBridge.exe", winreg=reg)
     v, typ = reg.stored()
-    assert v == r'"C:\Program Files\CenterMonitor\CenterMonitorBridge.exe"'
+    assert v == r'"C:\Program Files\CenterMonitor\CenterMonitorBridge.exe" --autostart'
     assert typ == reg.REG_SZ
 
 
@@ -120,7 +120,19 @@ def test_disable_when_absent_is_harmless(frozen, reg):
 def test_enable_twice_overwrites(frozen, reg):
     autostart.set_enabled(True, r"C:\old\a.exe", winreg=reg)
     autostart.set_enabled(True, r"C:\new dir\a.exe", winreg=reg)
-    assert reg.stored()[0] == r'"C:\new dir\a.exe"'
+    assert reg.stored()[0] == r'"C:\new dir\a.exe" --autostart'
+
+
+def test_enable_appends_autostart_flag_outside_the_quotes(frozen, reg):
+    """PHASE9 §6, §8.6."""
+    autostart.set_enabled(True, r"C:\P F\b.exe", winreg=reg)
+    assert reg.stored()[0] == r'"C:\P F\b.exe" --autostart'
+
+
+def test_old_value_without_flag_still_counts_as_enabled(frozen, reg):
+    """PHASE9 §6."""
+    reg.values[("HKCU", SUBKEY)] = {NAME: (r'"C:\x\a.exe"', 1)}
+    assert autostart.is_enabled(winreg=reg) is True
 
 
 def test_other_run_values_untouched(frozen, reg):

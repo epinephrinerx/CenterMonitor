@@ -7,6 +7,7 @@ import importlib
 import json
 import socket
 import threading
+import tkinter
 import time
 from types import SimpleNamespace
 
@@ -1382,16 +1383,32 @@ class FakeUI:
     def __init__(self, script):
         self.script, self.widgets, self.queue = script, [], []
         self.alive, self.errors = True, []
+        self.bindings, self._ids = {}, 0
 
-    # root
-    def after(self, ms, fn, *args):
-        self.queue.append((time.monotonic() + ms / 1000, fn, args))
+    # root / window
+    def after(self, ms, fn=None, *args):
+        self._ids += 1
+        due = time.monotonic() + (0 if ms == "idle" else ms / 1000)
+        self.queue.append((due, fn, args, self._ids))
+        return self._ids
+
+    def after_idle(self, fn, *args):
+        return self.after("idle", fn, *args)
+
+    def after_cancel(self, ident):
+        self.queue = [x for x in self.queue if x[3] != ident]
+
+    def bind(self, sequence, fn, add=None):
+        self.bindings.setdefault(sequence, []).append(fn)
 
     def protocol(self, name, fn):
         self.close = fn
 
     def destroy(self):
-        self.alive = False
+        if self.alive:
+            self.alive = False
+            for fn in self.bindings.get("<Destroy>", []):
+                fn(SimpleNamespace(widget=self))
 
     def winfo_exists(self):
         return self.alive
@@ -1409,7 +1426,7 @@ class FakeUI:
             now = time.monotonic()
             due = [x for x in self.queue if x[0] <= now]
             self.queue = [x for x in self.queue if x[0] > now]
-            for _, fn, args in due:
+            for _, fn, args, _ident in due:
                 if self.alive:
                     fn(*args)
             if self.alive and self.script(self):
@@ -1474,7 +1491,8 @@ def flash_window(monkeypatch, w, tmp_path):
             return True
 
         monkeypatch.setattr(flash_ui, "tk", SimpleNamespace(
-            Tk=lambda: ui, StringVar=FakeVar, Text=widget("Text")))
+            Toplevel=lambda parent: ui, StringVar=FakeVar, Text=widget("Text"),
+            TclError=tkinter.TclError))
         monkeypatch.setattr(flash_ui, "ttk", SimpleNamespace(
             **{k: widget(k) for k in ("Label", "Combobox", "Button", "Frame", "Entry")}))
         monkeypatch.setattr(flash_ui, "messagebox", SimpleNamespace(
@@ -1488,7 +1506,12 @@ def flash_window(monkeypatch, w, tmp_path):
         monkeypatch.setattr(flash_ui, "serial", SimpleNamespace(Serial=w.factory), raising=False)
         cfg = config or {"board": "auto", "board_mode": "usb", "host_mode": "serial",
                          "sys": "COM21", "ai": "COM23"}
-        flash_ui.FlashWindow(bridge_, cfg, tmp_path)._run(port, None)
+        # PHASE9 §11.15: the fake ui runs _open at once on a fake root; the test drives timers.
+        fake_root = SimpleNamespace(after=ui.after, after_idle=ui.after_idle,
+                                    after_cancel=ui.after_cancel, winfo_exists=lambda: True)
+        fake_ui = SimpleNamespace(call=lambda fn: (fn(fake_root), True)[1])
+        assert flash_ui.FlashWindow(bridge_, cfg, tmp_path, ui=fake_ui).show(port, None) is True
+        ui.mainloop()
         return ui, events
 
     return _run

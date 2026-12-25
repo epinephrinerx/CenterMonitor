@@ -32,40 +32,97 @@ def _flash_marker():
 
 
 class FlashWindow:
-    def __init__(self, bridge, config, firmware_dir):
+    def __init__(self, bridge, config, firmware_dir, ui=None):
         self.bridge = bridge
         self.config = config
         self.firmware_dir = Path(firmware_dir)
+        self.ui = ui
         self._lock = threading.Lock()
-        self._thread = None
-        self._raise = threading.Event()
+        self._win = None
+        self._after_ids = set()
+        self._scan_cancel = None
+        self._dialog_open = False
         self.result = None
+        self.closed = threading.Event()
+        self.closed.set()
 
     def show(self, port=None, firmware=None):
         with self._lock:
-            if self._thread and self._thread.is_alive():
-                self._raise.set()
-                return
-            self.result = None
-            self._raise.clear()
-            self._thread = threading.Thread(target=self._run, args=(port, firmware),
-                                            name="BridgeFlash", daemon=True)
-            self._thread.start()
+            current = self.bridge.config if self.bridge else self.config
+            if current.get("board_mode") == "wifi":
+                if self._dialog_open:
+                    return True
+                self._dialog_open = True
+            if self._win is None:
+                self.closed.clear()
+        accepted = bool(self.ui and self.ui.call(lambda root: self._open(root, port, firmware)))
+        if not accepted:
+            self._dialog_open = False
+            self.closed.set()
+        return accepted
 
-    def _run(self, port, firmware):
-        root = tk.Tk()
-        current = self.bridge.config if self.bridge else self.config
-        if current.get("board_mode") == "wifi":
-            root.withdraw()
-            try:
+    def _after(self, win, delay, callback):
+        holder = {}
+        def run():
+            self._after_ids.discard(holder.get("id"))
+            callback()
+        after_id = win.after(delay, run)
+        holder["id"] = after_id
+        self._after_ids.add(after_id)
+        return after_id
+
+    def _open(self, root, port, firmware):
+        win = None
+        try:
+            current = self.bridge.config if self.bridge else self.config
+            if current.get("board_mode") == "wifi":
                 messagebox.showinfo("Flash firmware", "USB only", parent=root)
-            finally:
-                root.destroy()
+                self.closed.set()
+                return
+            if self._exists():
+                self._win.deiconify(); self._win.lift(); self._win.focus_force()
+                return
+            win = tk.Toplevel(root)
+            self._win = win
+            self.result = None
+            win.bind("<Destroy>", lambda event: self._cleanup(root, win)
+                     if event.widget is win else None, add="+")
+            self._build(root, win, current, port, firmware)
+        except Exception:
+            if win is not None:
+                try: win.destroy()
+                except tk.TclError: pass
+            self._win = None
+            self.closed.set()
+        finally:
+            self._dialog_open = False
+
+    def _exists(self):
+        try:
+            return self._win is not None and bool(self._win.winfo_exists())
+        except tk.TclError:
+            return False
+
+    def _cleanup(self, root, win):
+        if self._win is not win:
             return
-        root.title("Flash CenterMonitor firmware")
+        for after_id in self._after_ids:
+            try: win.after_cancel(after_id)
+            except tk.TclError: pass
+        self._after_ids.clear()
+        if self._scan_cancel is not None:
+            self._scan_cancel.set()
+        self._win = None
+        self._scan_cancel = None
+        self.closed.set()
+        root.after_idle(__import__("gc").collect)
+
+    def _build(self, root, win, current, port, firmware):
+        win.title("Flash CenterMonitor firmware")
         state = {"running": False, "scanning": False, "close_when_done": False}
         events = queue.Queue()
         scan_cancel = threading.Event()
+        self._scan_cancel = scan_cancel
         is_auto_cfg = str(current.get("board", "")).strip().casefold() == "auto"
         port_arg_auto = port is not None and str(port).strip().casefold() == "auto"
         need_scan = self.bridge is None and (port_arg_auto or (port is None and is_auto_cfg))
@@ -82,38 +139,38 @@ class FlashWindow:
         else:
             initial_port = current.get("board", "COM5")
             initial_result = "Ready"
-        port_value = tk.StringVar(master=root, value=initial_port)
-        firmware_value = tk.StringVar(master=root, value=str(firmware or self.firmware_dir))
-        result = tk.StringVar(master=root, value=initial_result)
-        ttk.Label(root, text="Board port").pack(anchor="w", padx=10, pady=(10, 0))
-        ports = ttk.Combobox(root, textvariable=port_value, width=58)
+        port_value = tk.StringVar(master=win, value=initial_port)
+        firmware_value = tk.StringVar(master=win, value=str(firmware or self.firmware_dir))
+        result = tk.StringVar(master=win, value=initial_result)
+        ttk.Label(win, text="Board port").pack(anchor="w", padx=10, pady=(10, 0))
+        ports = ttk.Combobox(win, textvariable=port_value, width=58)
         ports.pack(fill="x", padx=10)
 
         def refresh():
             ports["values"] = [f"{item.device} — {item.description}" for item in list_ports.comports()]
 
-        refresh_button = ttk.Button(root, text="Refresh", command=refresh)
+        refresh_button = ttk.Button(win, text="Refresh", command=refresh)
         refresh_button.pack(anchor="e", padx=10, pady=4)
-        ttk.Label(root, text="Firmware folder or .bin file").pack(anchor="w", padx=10)
-        path_row = ttk.Frame(root)
+        ttk.Label(win, text="Firmware folder or .bin file").pack(anchor="w", padx=10)
+        path_row = ttk.Frame(win)
         path_row.pack(fill="x", padx=10)
         path_entry = ttk.Entry(path_row, textvariable=firmware_value)
         path_entry.pack(side="left", fill="x", expand=True)
 
         def browse():
-            selected = filedialog.askopenfilename(parent=root, filetypes=[("Firmware image", "*.bin")])
+            selected = filedialog.askopenfilename(parent=win, filetypes=[("Firmware image", "*.bin")])
             if selected:
                 firmware_value.set(selected)
 
         browse_button = ttk.Button(path_row, text="Browse .bin…", command=browse)
         browse_button.pack(side="left", padx=5)
-        ttk.Label(root, text="Close SystemMonitor/AIMonitor serial apps using the board port",
+        ttk.Label(win, text="Close SystemMonitor/AIMonitor serial apps using the board port",
                   wraplength=520).pack(fill="x", padx=10, pady=4)
         # Reserve two rows for a full line plus theme padding. Only the log takes extra height.
-        log = tk.Text(root, width=1, height=2, state="disabled")
+        log = tk.Text(win, width=1, height=2, state="disabled")
         log.pack(fill="both", expand=True, padx=10, pady=8)
-        ttk.Label(root, textvariable=result, width=1).pack(fill="x", padx=10)
-        actions = ttk.Frame(root)
+        ttk.Label(win, textvariable=result, width=1).pack(fill="x", padx=10)
+        actions = ttk.Frame(win)
         actions.pack(fill="x", padx=10, pady=8)
         flash_button = ttk.Button(actions, text="Flash")
         flash_button.pack(side="right")
@@ -126,11 +183,6 @@ class FlashWindow:
             log.configure(state="disabled")
 
         def poll_events():
-            if self._raise.is_set():
-                self._raise.clear()
-                root.deiconify()
-                root.lift()
-                root.focus_force()
             try:
                 while True:
                     action, value = events.get_nowait()
@@ -156,8 +208,11 @@ class FlashWindow:
                             return
             except queue.Empty:
                 pass
-            if root.winfo_exists():
-                root.after(50, poll_events)
+            try:
+                if win.winfo_exists():
+                    self._after(win, 50, poll_events)
+            except tk.TclError:
+                return
 
         def finish(ok, error=None):
             state["running"] = False
@@ -168,7 +223,7 @@ class FlashWindow:
             detail = " ".join(error.splitlines()) if error else ""
             result.set("✓ Flash succeeded" if ok else f"✗ Flash failed{': ' + detail if detail else ''}")
             if state["close_when_done"]:
-                root.destroy()
+                win.destroy()
 
         def worker(selected_port, selected_path):
             paused = False
@@ -206,10 +261,10 @@ class FlashWindow:
             selected_port = port_value.get().split()[0] if port_value.get().strip() else ""
             selected_path = firmware_value.get().strip()
             if not selected_port:
-                messagebox.showerror("Flash", "Choose a board port.", parent=root)
+                messagebox.showerror("Flash", "Choose a board port.", parent=win)
                 return
             if not automatic and not messagebox.askokcancel("Before flashing",
-                    "Close SystemMonitor/AIMonitor serial apps using the board port", parent=root):
+                    "Close SystemMonitor/AIMonitor serial apps using the board port", parent=win):
                 return
             state["running"] = True
             for control in controls:
@@ -220,11 +275,10 @@ class FlashWindow:
         def close():
             if state["running"]:
                 if messagebox.askyesno("Flash in progress",
-                        "Close after the current flash finishes? The board will be resumed first.", parent=root):
+                        "Close after the current flash finishes? The board will be resumed first.", parent=win):
                     state["close_when_done"] = True
                 return
-            scan_cancel.set()
-            root.destroy()
+            win.destroy()
 
         def scan_worker():
             device = None
@@ -245,12 +299,12 @@ class FlashWindow:
 
         flash_button.configure(command=start)
         ttk.Button(actions, text="Close", command=close).pack(side="left")
-        root.update_idletasks()
+        win.update_idletasks()
         min_width = max(560, actions.winfo_reqwidth() + 20, path_row.winfo_reqwidth() + 20)
-        min_height = root.winfo_reqheight()
-        root.minsize(min_width, min_height)
-        root.geometry(f"{min_width}x{max(430, min_height + 100)}")
-        root.protocol("WM_DELETE_WINDOW", close)
+        min_height = win.winfo_reqheight()
+        win.minsize(min_width, min_height)
+        win.geometry(f"{min_width}x{max(430, min_height + 100)}")
+        win.protocol("WM_DELETE_WINDOW", close)
         refresh()
         poll_events()
         if need_scan:
@@ -259,5 +313,4 @@ class FlashWindow:
                 control.configure(state="disabled")
             threading.Thread(target=scan_worker, name="FlashDetect", daemon=True).start()
         elif port:
-            root.after(150, lambda: start(automatic=True))
-        root.mainloop()
+            self._after(win, 150, lambda: start(automatic=True))

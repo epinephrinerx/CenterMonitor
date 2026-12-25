@@ -116,7 +116,7 @@ def run_tray(bridge, open_settings, quit_callback, open_flash=None):
         pystray.MenuItem(sys_row, None, enabled=False),
         pystray.MenuItem(ai_row, None, enabled=False),
         *([pystray.MenuItem("Flash firmware…", lambda i, item: open_flash())] if open_flash else []),
-        pystray.MenuItem("Settings…", lambda i, item: open_settings()),
+        pystray.MenuItem("Settings…", lambda i, item: open_settings(), default=True),
         pystray.MenuItem(lambda item: "Stop bridge" if bridge.status()["running"] else "Start bridge", start_stop),
         pystray.MenuItem("Quit", quit_app),
     )

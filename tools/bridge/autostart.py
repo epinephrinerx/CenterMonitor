@@ -24,7 +24,7 @@ def set_enabled(enabled, exe_path, winreg=None):
         return False
     with registry.CreateKey(registry.HKEY_CURRENT_USER, _KEY) as key:
         if enabled:
-            registry.SetValueEx(key, _VALUE, 0, registry.REG_SZ, f'"{os.fspath(exe_path)}"')
+            registry.SetValueEx(key, _VALUE, 0, registry.REG_SZ, f'"{os.fspath(exe_path)}" --autostart')
         else:
             try:
                 registry.DeleteValue(key, _VALUE)
