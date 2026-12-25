@@ -256,6 +256,7 @@ def main(argv=None):
     from .settings_ui import SettingsWindow
     from .tray import run_tray
     from .ui_thread import UiThread
+    from .updater import CHECKSUM_MESSAGE, UpdateChecker
     current = config.load()
 
     def save_settings(values):
@@ -267,18 +268,77 @@ def main(argv=None):
 
     ui = UiThread()
     ui.start()
-    settings = SettingsWindow(config.load, save_settings, bridge, ui=ui)
+    title = "CenterMonitor Bridge"
+    quit_event = threading.Event()
+    report_lock = threading.Lock()
+    reported = [None]
+    manual = threading.Lock()    # held until the manual check's dialog closes
+
+    def show_download_error(root, error):
+        from tkinter import messagebox
+        if error.kind == "flash_active":
+            messagebox.showwarning(title, error.message, parent=root)
+            return
+        message = CHECKSUM_MESSAGE if error.kind == "checksum" else error.message
+        messagebox.showerror(title, "Update failed: " + message, parent=root)
+
+    def on_change():
+        error = checker.state()["download_error"]
+        with report_lock:
+            if error is None or error is reported[0]:
+                return
+            reported[0] = error
+        if error.kind != "cancelled":
+            # after(): the dialog must not hold up the BridgeUI queue.
+            ui.call(lambda root: root.after(0, lambda: show_download_error(root, error)))
+
+    def show_check_result(root, result):
+        from tkinter import messagebox
+        try:
+            installed = checker.state()["current"]
+            if result.status == "available":
+                if messagebox.askyesno(title, f"Version {result.release.version} is available "
+                                              f"(installed {installed}). Download and install now?",
+                                       parent=root):
+                    checker.download_and_install()
+            elif result.status == "latest":
+                messagebox.showinfo(title, f"CenterMonitor Bridge {installed} is the latest version.",
+                                    parent=root)
+            else:
+                messagebox.showwarning(title, f"Could not check for updates: {result.error.message}",
+                                       parent=root)
+        finally:
+            manual.release()
+
+    def check_worker():
+        queued = False
+        try:
+            result = checker.check_now()
+            queued = ui.call(lambda root: root.after(0, lambda: show_check_result(root, result)))
+        finally:
+            if not queued:
+                manual.release()
+
+    def on_check():
+        if manual.acquire(blocking=False):
+            threading.Thread(target=check_worker, name="UpdateManual", daemon=True).start()
+
+    checker = UpdateChecker(config.load, on_change=on_change, on_installed=quit_event.set)
+    settings = SettingsWindow(config.load, save_settings, bridge, ui=ui, updater=checker)
     flash_window = FlashWindow(bridge, current, _firmware_dir(), ui=ui)
     stop_watcher = None
     if show_event:
         _, stop_watcher = _start_show_watcher(show_event, settings.show)
     try:
+        checker.start()
         if not args.autostart:
             settings.show()
-        run_tray(bridge, settings.show, bridge.stop, flash_window.show)
+        run_tray(bridge, settings.show, bridge.stop, flash_window.show, updater=checker,
+                 on_check=on_check, on_update=lambda: checker.download_and_install(), quit_event=quit_event)
     finally:
         if stop_watcher:
             stop_watcher()
+        checker.stop()
         ui.stop()
         bridge.stop()
         _release_mutex()

@@ -4,7 +4,8 @@ from pathlib import Path
 
 DEFAULTS = {"board": "auto", "sys": "COM21", "ai": "COM23", "autostart": True,
             "board_mode": "usb", "board_host": "centermonitor.local", "board_tcp_port": 7777,
-            "host_mode": "tcp", "sys_tcp_port": 7781, "ai_tcp_port": 7782}
+            "host_mode": "tcp", "sys_tcp_port": 7781, "ai_tcp_port": 7782,
+            "update_check": True}
 
 
 def _default_path():
@@ -78,6 +79,8 @@ def _merge(result, data):
             merged[key] = data[key]
     if isinstance(data.get("autostart"), bool):
         merged["autostart"] = data["autostart"]
+    if isinstance(data.get("update_check"), bool):
+        merged["update_check"] = data["update_check"]
     if data.get("board_mode") in ("usb", "wifi"):
         merged["board_mode"] = data["board_mode"]
     if isinstance(data.get("board_host"), str):
@@ -100,6 +103,8 @@ def save(cfg, path=None):
     data["board_host"] = data["board_host"] if isinstance(data["board_host"], str) else "centermonitor.local"
     if not isinstance(data["board_tcp_port"], int) or isinstance(data["board_tcp_port"], bool) or not 1 <= data["board_tcp_port"] <= 65535:
         data["board_tcp_port"] = 7777
+    if not isinstance(data["update_check"], bool):
+        data["update_check"] = True
     _fix_host(data)
     target.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"

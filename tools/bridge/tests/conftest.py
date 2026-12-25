@@ -2,16 +2,19 @@
 
 Written from docs/specs/PHASE2B.md only (implementation not read).
 """
+import http.client
 import os
 import sys
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 import pytest
 import serial
 
 ROOT = Path(__file__).resolve().parents[3]
+REAL_OPENER_OPEN = urllib.request.OpenerDirector.open   # for the offline redirect tests
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
@@ -22,6 +25,67 @@ def _no_real_appdata(tmp_path, monkeypatch):
     monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+
+
+@pytest.fixture(autouse=True)
+def _no_network_no_installers(monkeypatch):
+    """PHASE7 §12.10: no test reaches the network or starts an installer.
+
+    Code under test may swallow the exception, so any attempt also fails the test at teardown.
+    """
+    attempts = []
+
+    def blocked(*args, **kwargs):
+        attempts.append(repr(args[:2]))
+        raise AssertionError("real network / installer launch attempted")
+
+    monkeypatch.setattr(urllib.request, "urlopen", blocked)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", blocked)
+    monkeypatch.setattr(http.client.HTTPConnection, "connect", blocked)      # §14.22(h)
+    monkeypatch.setattr(http.client.HTTPSConnection, "connect", blocked)
+    monkeypatch.setattr(os, "startfile", blocked, raising=False)
+    yield
+    assert attempts == []
+
+
+# ------------------------------------------------------------- shared BridgeUI
+# §14.23: creating more than ~120 Tk interpreters on new threads in one process stalls Tcl, so tests
+# that are not about UiThread's own lifecycle share one UiThread for the whole session.
+@pytest.fixture(scope="session")
+def _ui_holder():
+    box = {}
+    yield box
+    if box:
+        box["ui"].stop()
+
+
+def _remember_root(root):
+    root._test_rce = root.__dict__.get("report_callback_exception")
+
+
+def _reset_root(root):
+    for child in root.winfo_children():
+        if child.winfo_class() == "Toplevel":
+            try:
+                child.destroy()
+            except Exception:
+                pass
+    if root._test_rce is None:
+        root.__dict__.pop("report_callback_exception", None)
+    else:
+        root.report_callback_exception = root._test_rce
+
+
+@pytest.fixture
+def ui(_ui_holder):
+    from test_phase9_ui import make_ui, on_ui
+    if not _ui_holder:
+        u = make_ui()
+        on_ui(u, _remember_root)
+        _ui_holder["ui"] = u
+    u = _ui_holder["ui"]
+    yield u
+    on_ui(u, _reset_root)
 
 
 # ---------------------------------------------------------------- status view

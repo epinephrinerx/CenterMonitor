@@ -83,13 +83,26 @@ def _board_tip_text(config, status):
     return f"Board: {_board_target(config)} {'ok' if status['board_connected'] else 'down'}"
 
 
-def run_tray(bridge, open_settings, quit_callback, open_flash=None):
+def _update_suffix(state):
+    if state["downloading"]:
+        done, total = state["progress"] or (0, 0)
+        percent = min(100, done * 100 // total) if total > 0 else 0
+        return f" · Downloading update {percent}%"
+    if state["available"]:
+        return f" · Update {state['available'].version}"
+    return ""
+
+
+def run_tray(bridge, open_settings, quit_callback, open_flash=None, updater=None, on_check=None,
+             on_update=None, quit_event=None):
     initial = bridge.status()
     first_color = overall_color(initial, time.monotonic())
     icon = pystray.Icon("CenterMonitor bridge", _icon_image(first_color), "CenterMonitor bridge")
     last_color = [first_color]
     stopping = threading.Event()
     last_rows = [None]
+    quit_lock = threading.Lock()
+    notified = set()
 
     def board_row(item):
         return _board_menu_text(bridge.config, bridge.status())
@@ -107,9 +120,22 @@ def run_tray(bridge, open_settings, quit_callback, open_flash=None):
             bridge.start()
 
     def quit_app(icon, item):
-        stopping.set()
-        quit_callback()
-        icon.stop()
+        with quit_lock:    # the menu and quit_event may both ask
+            if stopping.is_set():
+                return
+            stopping.set()
+        try:
+            quit_callback()
+        finally:
+            icon.stop()
+
+    def update_text(item):
+        release = updater.state()["available"]
+        return f"Update to {release.version}" if release else "Update"
+
+    def update_visible(item):
+        state = updater.state()
+        return bool(state["available"]) and not state["downloading"]
 
     icon.menu = pystray.Menu(
         pystray.MenuItem(board_row, None, enabled=False),
@@ -117,6 +143,9 @@ def run_tray(bridge, open_settings, quit_callback, open_flash=None):
         pystray.MenuItem(ai_row, None, enabled=False),
         *([pystray.MenuItem("Flash firmware…", lambda i, item: open_flash())] if open_flash else []),
         pystray.MenuItem("Settings…", lambda i, item: open_settings(), default=True),
+        *([pystray.MenuItem("Check for updates…", lambda i, item: on_check())] if on_check else []),
+        *([pystray.MenuItem(update_text, lambda i, item: on_update(), visible=update_visible)]
+          if updater is not None and on_update else []),
         pystray.MenuItem(lambda item: "Stop bridge" if bridge.status()["running"] else "Start bridge", start_stop),
         pystray.MenuItem("Quit", quit_app),
     )
@@ -124,6 +153,9 @@ def run_tray(bridge, open_settings, quit_callback, open_flash=None):
     def setup(icon):
         icon.visible = True
         while not stopping.is_set():
+            if quit_event is not None and quit_event.is_set():
+                quit_app(icon, None)
+                break
             now = time.monotonic()
             status = bridge.status()
             color = overall_color(status, now)
@@ -133,14 +165,30 @@ def run_tray(bridge, open_settings, quit_callback, open_flash=None):
             tip = (f"CenterMonitor bridge — {_board_tip_text(bridge.config, status)} · "
                    f"{_side_text('sys', status['sys'], now)} · "
                    f"{_side_text('ai', status['ai'], now)}")
-            icon.title = tip[:127]
-            rows = (board_row(None), sys_row(None), ai_row(None))
+            state = updater.state() if updater is not None else None
+            suffix = _update_suffix(state) if state else ""
+            icon.title = tip[:127 - len(suffix)] + suffix
+            release = state["available"] if state else None
+            if release and release.version not in notified:
+                notified.add(release.version)
+                try:
+                    icon.notify(f"Version {release.version} is available. Right-click the tray icon to update.",
+                                "CenterMonitor Bridge")
+                except Exception:
+                    pass
+            rows = (board_row(None), sys_row(None), ai_row(None),
+                    release.version if release else None, bool(state and state["downloading"]))
             if rows != last_rows[0]:
                 last_rows[0] = rows
                 try:
                     icon.update_menu()
                 except Exception:
                     pass
-            stopping.wait(1)
+            if quit_event is None:
+                stopping.wait(1)
+            else:
+                for _ in range(5):    # notice quit_event within 0.2 s
+                    if stopping.is_set() or quit_event.wait(0.2):
+                        break
 
     icon.run(setup=setup)

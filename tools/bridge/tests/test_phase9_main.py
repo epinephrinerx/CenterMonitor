@@ -73,11 +73,36 @@ def signal_threads():
 @pytest.fixture
 def app(monkeypatch, main_mod):
     """Run main() with every external effect faked; `app.during` runs inside run_tray."""
-    from tools.bridge import flash_ui, settings_ui, tray, ui_thread
+    from tools.bridge import flash_ui, settings_ui, tray, ui_thread, updater as updater_mod
     log = []
     kernel = FakeKernel32(log)
     state = SimpleNamespace(log=log, kernel=kernel, first=True, during=lambda: None, shows=0,
-                            uis=[], windows={}, tray_args=None, signal=[])
+                            uis=[], windows={}, tray_args=None, signal=[], tray_kw={},
+                            settings_updater=None)
+
+    class Checker:                            # PHASE7 §14.4: never the real one in these tests
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            pass
+
+        def stop(self, *a, **k):
+            pass
+
+        def check_now(self):
+            raise AssertionError("not in Phase 9 tests")
+
+        def download_and_install(self):
+            raise AssertionError("not in Phase 9 tests")
+
+        def state(self):
+            return {"available": None, "downloading": False, "download_error": None,
+                    "current": None, "progress": None, "last_check": None, "last_error": None}
+
+    monkeypatch.setattr(updater_mod, "UpdateChecker", Checker)
+    if hasattr(main_mod, "UpdateChecker"):
+        monkeypatch.setattr(main_mod, "UpdateChecker", Checker)
 
     class Bridge:
         def __init__(self, cfg, *a, **k):
@@ -111,8 +136,9 @@ def app(monkeypatch, main_mod):
             log.append(("ui.stop",))
 
     class Settings:
-        def __init__(self, initial, on_save, bridge=None, ui=None):
+        def __init__(self, initial, on_save, bridge=None, ui=None, updater=None):
             state.windows["settings"] = (self, ui)
+            state.settings_updater = updater
 
         def show(self):
             state.shows += 1
@@ -126,8 +152,11 @@ def app(monkeypatch, main_mod):
         def show(self, port=None, firmware=None):
             return True
 
-    def run_tray(bridge, open_settings, quit_callback, open_flash=None):
+    def run_tray(bridge, open_settings, quit_callback, open_flash=None, updater=None,
+                 on_check=None, on_update=None, quit_event=None):
         log.append(("run_tray",))
+        state.tray_kw = dict(updater=updater, on_check=on_check, on_update=on_update,
+                             quit_event=quit_event)
         state.tray_args = (open_settings, open_flash)
         state.signal = signal_threads()
         state.daemon = [t.daemon for t in state.signal]

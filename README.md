@@ -36,6 +36,10 @@ Run the installer as administrator, leave the board port on **Auto (detect)** (o
 
 Right-click the tray icon for **Flash firmware…** or **Settings…** (including **Start with Windows**). Flash accepts the bundled firmware folder or a single application `.bin`; it does not erase NVS. A standalone `CenterMonitorBridge.exe --flash --port COM5` starts flashing and waits for you to close the result window. Uninstall removes startup registration and shared defaults, cleans any leftover com0com from 0.1.0, and preserves `%APPDATA%\CenterMonitor`.
 
+## Updates
+
+The installed bridge checks GitHub for a newer release shortly after it starts and then every 24 hours. Use the tray menu's **Check for updates…** to check now, or **Update to X.Y.Z** when one is found. The installer is downloaded and its SHA-256 is verified against the release's `SHA256SUMS.txt` before it is started; the bridge then closes so setup can replace it. Turn automatic checks off with **Check for updates automatically** in Settings. The check contacts only `api.github.com`, `github.com` and GitHub's release file CDN (`*.githubusercontent.com`). A bridge run from source can check but does not install.
+
 ## Fonts
 
 UI fonts are anti-aliased VLW headers generated from [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1) (`assets/fonts/OFL.txt`, SIL Open Font License 1.1). Regenerate `src/fonts/*.h` from `tools/fonts/fonts.json` with:

@@ -11,6 +11,7 @@ from tkinter import messagebox, ttk
 from serial.tools import list_ports
 
 from . import autostart
+from . import updater as updates
 
 
 HOST_MODES = ("TCP (recommended)", "COM (com0com)")
@@ -37,13 +38,24 @@ def _board_status_text(bridge):
     return "Searching…"
 
 
+def _version_text(updater):
+    if updater is None:
+        return f"Version {updates.current_version() or 'unknown'}"
+    state = updater.state()
+    text = f"Version {state['current'] or 'unknown'}"
+    if state["last_check"] is None:
+        return f"{text} · not checked yet"
+    return f"{text} · last checked {time.strftime('%Y-%m-%d %H:%M', time.localtime(state['last_check']))}"
+
+
 class SettingsWindow:
-    def __init__(self, initial, on_save, bridge=None, ui=None):
+    def __init__(self, initial, on_save, bridge=None, ui=None, updater=None):
         """initial: dict or a zero-argument callable returning the current config."""
         self._initial = initial
         self.on_save = on_save
         self.bridge = bridge
         self.ui = ui
+        self.updater = updater
         self._lock = threading.Lock()
         self._action_lock = threading.Lock()
         self._win = None
@@ -278,9 +290,15 @@ class SettingsWindow:
         ttk.Checkbutton(win, text="Start with Windows", variable=auto_value).grid(
             row=9, column=0, columnspan=2, padx=10, sticky="w")
 
+        update_value = tk.BooleanVar(master=win, value=bool(initial.get("update_check", True)))
+        ttk.Checkbutton(win, text="Check for updates automatically", variable=update_value).grid(
+            row=10, column=0, columnspan=2, padx=10, sticky="w")
+        version_text = tk.StringVar(master=win, value=_version_text(self.updater))
+        ttk.Label(win, textvariable=version_text).grid(row=11, column=0, columnspan=2, padx=10, sticky="w")
+
         error = tk.StringVar(master=win)
         ttk.Label(win, textvariable=error, foreground="red", wraplength=380).grid(
-            row=10, column=0, columnspan=2, padx=10, sticky="w")
+            row=12, column=0, columnspan=2, padx=10, sticky="w")
 
         def refresh():
             ports = [f"{p.device} — {p.description}" for p in list_ports.comports()]
@@ -292,6 +310,7 @@ class SettingsWindow:
             try:
                 if not win.winfo_exists(): return
                 board_status.set(_board_status_text(self.bridge))
+                version_text.set(_version_text(self.updater))
                 self._after(win, 1000, poll_board_status)
             except tk.TclError:
                 return
@@ -308,6 +327,7 @@ class SettingsWindow:
                       for k, box in fields.items() if k != "board"}
             values["board"] = board_val
             values["autostart"] = auto_value.get()
+            values["update_check"] = update_value.get()
             values.update(board_mode=mode.get(), board_host=host.get().strip())
             try: values["board_tcp_port"] = int(tcpport.get())
             except ValueError:
@@ -338,9 +358,9 @@ class SettingsWindow:
                 return
             win.destroy()
 
-        ttk.Button(win, text="Refresh ports", command=refresh).grid(row=11, column=0, padx=10, pady=10)
+        ttk.Button(win, text="Refresh ports", command=refresh).grid(row=13, column=0, padx=10, pady=10)
         actions = ttk.Frame(win)
-        actions.grid(row=11, column=1, padx=10, pady=10, sticky="e")
+        actions.grid(row=13, column=1, padx=10, pady=10, sticky="e")
         ttk.Button(actions, text="Save", command=save).pack(side="left", padx=4)
         def close():
             win.destroy()

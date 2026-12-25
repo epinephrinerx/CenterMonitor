@@ -48,7 +48,10 @@ def on_ui(ui, fn):
             done.set()
 
     assert ui.call(wrapped) is True
-    assert done.wait(5), "BridgeUI did not run the function"
+    if not done.wait(5):
+        frame = sys._current_frames().get(ui.thread.ident)      # where is BridgeUI stuck?
+        stack = "".join(traceback.format_stack(frame)) if frame else "thread gone"
+        pytest.fail("BridgeUI did not run the function; its stack:\n" + stack)
     assert "error" not in box, box["error"]
     return box["value"]
 
@@ -61,13 +64,6 @@ def make_ui():
         ui.stop()
         pytest.skip("no usable Tk/display")
     return ui
-
-
-@pytest.fixture
-def ui():
-    u = make_ui()
-    yield u
-    u.stop()
 
 
 # ================================================================ UiThread §3, §8.2, §11.8

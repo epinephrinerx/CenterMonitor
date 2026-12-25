@@ -120,6 +120,7 @@ Invoke-Step 'PyInstaller bridge bundle' {
             '--paths', $repo, '--icon', $icon, '--contents-directory', '.',
             '--collect-data', 'esptool', '--hidden-import', 'pystray._win32',
             '--add-data', "$fw;firmware", '--specpath', 'installer',
+            '--add-data', "$(Join-Path $PSScriptRoot 'VERSION');.",
             '--workpath', 'installer/build', 'installer/bridge_entry.py'
         )
     } finally { Pop-Location }
