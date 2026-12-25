@@ -53,7 +53,9 @@ constexpr int MSG_INNER_W = A_MSG.w - 8;
 // rotation: the header sprite starts at (0, 0) in both landscape rotations, so
 // the button stays next to the clock after a flip.
 constexpr Area A_BTN = {194, 2, 28, 20};
-constexpr int BTN_HIT_X0 = 184, BTN_HIT_X1 = 231, BTN_HIT_Y1 = 23;
+constexpr int BTN_HIT_X0 = 184, BTN_HIT_X1 = 232, BTN_HIT_Y1 = 23;
+constexpr Area A_WIFI = {238, 2, 28, 20};  // ปุ่ม WiFi (R-CM-016)
+constexpr int WIFI_HIT_X0 = 233, WIFI_HIT_X1 = 271;
 constexpr int AURA_X = 78;            // AURA number starts after the label
 constexpr int AURA_MAX_RIGHT = 190;   // AURA + labels stay left of this
 
@@ -147,15 +149,18 @@ void drawHeader() {
     feed::fmtClock(g_epoch, hhmm, sizeof hhmm, ss, sizeof ss);
   } else {
     std::strcpy(hhmm, "--:--");
-    std::strcpy(ss, "--");
   }
   s.setTextDatum(MR_DATUM);
   s.setTextColor(C_INK, C_BG);
-  uiDrawString(s, hhmm, 298, 12, Face::Title);
+  uiDrawString(s, hhmm, 314, 12, Face::Body);
 
   // Rotate button, drawn after AURA so it stays on top if AURA runs long.
   uiHeaderButton(s, A_BTN.x, A_BTN.y, A_BTN.w, A_BTN.h, C_TRACK, C_YELLOW, C_BG);
   uiRotateIcon(s, A_BTN.x + A_BTN.w / 2, A_BTN.y + A_BTN.h / 2, C_YELLOW, C_TRACK);
+  if (!g_diagMode) {
+    uiHeaderButton(s, A_WIFI.x, A_WIFI.y, A_WIFI.w, A_WIFI.h, C_TRACK, C_YELLOW, C_BG);
+    uiWifiIcon(s, A_WIFI.x + A_WIFI.w / 2, A_WIFI.y + A_WIFI.h / 2, C_YELLOW, C_TRACK);
+  }
 
   s.fillRect(26, 2, 47, 20, C_YELLOW);
   s.setTextDatum(MC_DATUM);
@@ -175,10 +180,6 @@ void drawHeader() {
     uiDrawString(s, "AURA", lx, 2, Face::Small);
     uiDrawString(s, lv, lx, 12, Face::Small);
   }
-
-  s.setTextDatum(BL_DATUM);
-  s.setTextColor(C_MUTED, C_BG);
-  uiDrawString(s, ss, 301, 22, Face::Body);
 
   s.pushSprite(A_HEAD.x, A_HEAD.y);
 }
@@ -667,10 +668,15 @@ bool uiHitRotateButton(int x, int y) {
   return x >= BTN_HIT_X0 && x <= BTN_HIT_X1 && y >= 0 && y <= BTN_HIT_Y1;
 }
 
+bool uiHitWifiButton(int x, int y) {
+  return x >= WIFI_HIT_X0 && x <= WIFI_HIT_X1 && y >= 0 && y <= BTN_HIT_Y1;
+}
+
 void uiSetDiagSource(const feed::Diag* d) { g_diag = d; }
 
 void uiToggleDiag() {
   g_diagMode = !g_diagMode;
+  g_headDirty = true;  // ปุ่ม WiFi ซ่อน/กลับมาตามโหมด
   if (g_diagMode) {
     g_diagSubPage = 0;
     diagViewClear();

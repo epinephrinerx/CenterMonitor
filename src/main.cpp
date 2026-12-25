@@ -10,6 +10,7 @@
 #include "ai/model.h"
 #include "ai/ui.h"
 #include "alert.h"
+#include "center_logic.h"
 #include "center_view.h"
 #include "controls.h"
 #include "diag.h"
@@ -17,7 +18,6 @@
 #include "fmt.h"
 #include "linebuf.h"
 #include "menu_logic.h"
-#include "menu_view.h"
 #include "route.h"
 #include "sys/pet_view.h"
 #include "sys/ui.h"
@@ -27,7 +27,7 @@
 #include "wifi_view.h"
 #include "wifictl.h"
 
-enum class Screen : uint8_t { Menu, Center, System, Ai, Wifi, Setup };
+enum class Screen : uint8_t { Center, System, Ai, Wifi, Setup };
 
 constexpr int TOUCH_PIN_CLK = 25, TOUCH_PIN_MISO = 39, TOUCH_PIN_MOSI = 32;
 constexpr int TOUCH_PIN_CS = 33, TOUCH_PIN_IRQ = 36;
@@ -41,8 +41,10 @@ XPT2046_Touchscreen ts(TOUCH_PIN_CS, TOUCH_PIN_IRQ);
 Preferences prefs;
 static Preferences sysPrefs, aiPrefs;
 static uint8_t rotation = 3;
-static Screen screen = Screen::Menu;
+static Screen screen = Screen::Center;
 static bool redraw = true;
+static Nav nav;
+static uint8_t centerTheme = 0;
 static uint32_t aiTurn = 0;
 static uint32_t forgetAt = 0, usbDataAt = 0, tcpDataAt = 0;
 static bool forgetPending = false, haveUsbData = false, haveTcpData = false;
@@ -339,8 +341,17 @@ static void pollSerial() {
   feed::diagSetOverflows(diag, lines.overflows());
 }
 
+// Screen กับ Page เรียงเหมือนกัน; Setup ไม่อยู่ใน Page และไม่แตะ Nav
+static_assert(static_cast<int>(Screen::Center) == static_cast<int>(Page::Center) &&
+                  static_cast<int>(Screen::System) == static_cast<int>(Page::System) &&
+                  static_cast<int>(Screen::Ai) == static_cast<int>(Page::Ai) &&
+                  static_cast<int>(Screen::Wifi) == static_cast<int>(Page::Wifi),
+              "Screen/Page order");
+
 static void goTo(Screen s) {
   if (screen == s) return;
+  if (screen != Screen::Setup && s != Screen::Setup)
+    navEnter(nav, static_cast<Page>(screen), static_cast<Page>(s));
   if (screen == Screen::Ai) aiv::uiReleaseSprites();
   if (screen == Screen::Center) { centerLeave(); sysv::uiLeave(); }
   if (screen == Screen::System) sysv::uiLeave();
@@ -358,6 +369,11 @@ static void goTo(Screen s) {
   printHeap();
 }
 
+static void goHome() {
+  if (screen == Screen::Setup) return;
+  goTo(static_cast<Screen>(navHome(nav, static_cast<Page>(screen))));
+}
+
 static void clockText(uint32_t now, char* clock, size_t cap) {
   strlcpy(clock, "--:--", cap);
   if (haveClock) {
@@ -372,28 +388,13 @@ static void clockText(uint32_t now, char* clock, size_t cap) {
   }
 }
 
-static void renderMenuOrCenter(uint32_t now) {
+static void renderCenter(uint32_t now) {
   char clock[8]; clockText(now, clock, sizeof clock);
-  static Src drawnSys = Src::Lost, drawnAi = Src::Lost;
-  static char drawnClock[8] = "";
-  Src ss = sysState(everLive, lastLive, now);
-  Src as = aiState(hasSnap, (now - frameMs) / 1000);
-  if (screen == Screen::Center) {
-    CenterIn in{everLive ? &live : nullptr, ss, hasSnap ? &snap : nullptr, as,
-                now, alerts, alertCount, alertLed};
-    centerDraw(in, clock, redraw);
-    redraw = false;
-    return;
-  }
-  bool changed = redraw || strcmp(clock, drawnClock) != 0;
-  if (screen == Screen::Menu) changed = changed || ss != drawnSys || as != drawnAi;
-  if (changed) {
-    menuDraw(ss, as, clock);
-    drawnSys = ss;
-    drawnAi = as;
-    strlcpy(drawnClock, clock, sizeof drawnClock);
-    redraw = false;
-  }
+  CenterIn in{everLive ? &live : nullptr, sysState(everLive, lastLive, now),
+              hasSnap ? &snap : nullptr, aiState(hasSnap, (now - frameMs) / 1000),
+              now, alerts, alertCount, alertLed, centerTheme};
+  centerDraw(in, clock, redraw);
+  redraw = false;
 }
 
 static void renderAi(uint32_t now) {
@@ -411,7 +412,7 @@ static void renderAi(uint32_t now) {
 }
 
 static void render(uint32_t now) {
-  if (screen == Screen::Menu || screen == Screen::Center) renderMenuOrCenter(now);
+  if (screen == Screen::Center) renderCenter(now);
   if (screen == Screen::System) sysv::uiTick(now);
   if (screen == Screen::Ai) renderAi(now);
   if (screen == Screen::Wifi) {
@@ -431,30 +432,9 @@ static void render(uint32_t now) {
   }
 }
 
-static void tapMenu(int x, int y) {
-  switch (menuHit(x, y, tft.width())) {
-    case MenuHit::Rotate:
-      rotate();
-      break;
-    case MenuHit::Center:
-      goTo(Screen::Center);
-      break;
-    case MenuHit::System:
-      goTo(Screen::System);
-      break;
-    case MenuHit::Ai:
-      goTo(Screen::Ai);
-      break;
-    case MenuHit::Wifi:
-      goTo(Screen::Wifi);
-      break;
-    default:
-      break;
-  }
-}
-
 static void tapSystem(int x, int y) {
   if (sysv::uiHitRotateButton(x, y)) rotate();
+  else if (!sysv::uiIsDiag() && sysv::uiHitWifiButton(x, y)) goTo(Screen::Wifi);
   else if (sysv::uiHitFooter(x, y)) sysv::uiToggleDiag();
   else if (sysv::uiIsDiag()) {
     if (sysv::uiHitDiagPage(x, y)) sysv::uiDiagNextSubPage();
@@ -483,6 +463,9 @@ static void tapAi(int x, int y) {
     case HIT_PAUSE:
       toggleAiPause();
       break;
+    case HIT_WIFI:
+      goTo(Screen::Wifi);
+      break;
     default: {
       uint8_t before = aiv::uiShownCategory();
       aiv::uiNextPage();
@@ -496,16 +479,43 @@ static void tapAi(int x, int y) {
   redraw = true;
 }
 
+static void tapCenter(int x, int y) {
+  switch (centerHit(x, y, tft.width())) {
+    case CenterHit::Rotate:
+      rotate();
+      break;
+    case CenterHit::Theme:
+      centerTheme = centerThemeNext(centerTheme);
+      prefs.putUChar("ctheme", centerTheme);
+      redraw = true;
+      break;
+    case CenterHit::Wifi:
+      goTo(Screen::Wifi);
+      break;
+    case CenterHit::Pet:
+      sysv::petViewTap();
+      break;
+    case CenterHit::System:
+      goTo(Screen::System);
+      break;
+    case CenterHit::Ai:
+      goTo(Screen::Ai);
+      break;
+    default:
+      break;
+  }
+}
+
 static void shortTap(int x, int y) {
   if (screen == Screen::Setup) {
     if (wifictl::setupHit(x, y) == wifictl::SetupHit::Cancel) {
       wifiPortal::cancel(millis()); goTo(Screen::Wifi);
     }
-  } else if (screen == Screen::Menu) tapMenu(x, y);
-  else if (screen == Screen::System) {
-    if (homeHit(x, y) && y <= 24) goTo(Screen::Menu);
+  } else if (screen == Screen::System) {
+    if (homeHit(x, y) && y <= 24) goHome();
     else tapSystem(x, y);
-  } else if (homeHit(x, y)) goTo(Screen::Menu);
+  } else if (screen == Screen::Center) tapCenter(x, y);
+  else if (homeHit(x, y)) goHome();
   else if (screen == Screen::Wifi) {
     const uint32_t now = millis();
     if (headerHit(x, y, tft.width()) == HIT_ROTATE) rotate();
@@ -519,8 +529,6 @@ static void shortTap(int x, int y) {
       } else { forgetPending = true; forgetAt = now; }
     }
   } else if (screen == Screen::Ai) tapAi(x, y);
-  else if (headerHit(x, y, tft.width()) == HIT_ROTATE) rotate();
-  else if (centerHitPet(x, y)) sysv::petViewTap();
 }
 
 static void handleTouch(uint32_t now) {
@@ -581,9 +589,13 @@ void setup() {
   wifiLink::begin();
   restoreRotation();
   restoreViews();
+  centerTheme = centerThemeSanitize(prefs.getUChar("ctheme", 0));
   sysv::uiBegin();
   aiv::uiBegin();
   feed::diagReset(diag, millis(), lines.overflows());
+  // บูตเข้าหน้า Center ตรง ๆ (goTo คืนทันทีเมื่อ screen ตรงอยู่แล้ว)
+  centerEnter();
+  sysv::uiEnterPet();
   redraw = true;
   printHeap();
 }

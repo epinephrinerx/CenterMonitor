@@ -8,9 +8,12 @@
 //
 // ค่าที่คำนวณมือจากสูตร §1.2 (g = BTN_GAP/2 = 3, s = BTN_HIT_SLACK = 10):
 //   W = 320 : r = 320-6-36-6-28 = 244, t = 244-6-28 = 210, p = 210-6-28 = 176
-//             → PAUSE 166–206 · THEME 207–240 · ROTATE 241–282 (ตรงกับที่ spec เขียนไว้)
+//             → PAUSE 173–206 · THEME 207–240 · ROTATE 241–282
 //   W = 240 : r = 240-6-36-6-28 = 164, t = 164-6-28 = 130, p = 130-6-28 = 96
-//             → PAUSE 86–126 · THEME 127–160 · ROTATE 161–202
+//             → PAUSE 93–126 · THEME 127–160 · ROTATE 161–202
+//   Phase 10 (PHASE10.md §5.2, §11 ข้อ 18): ช่องที่ 4 wifiBtnX = p - 6 - 28
+//             W = 320 : 142 → WIFI 132–172 · W = 240 : 62 → WIFI 52–92
+//             ขอบซ้ายของ PAUSE ย้ายจาก p - s เป็น p - g
 //   ขอบ y:  y < 0 หรือ y > HEADER_H + BTN_HIT_BELOW = 29 → HIT_NONE ทุกปุ่ม (y 0–29 เท่านั้น)
 
 #include <unity.h>
@@ -107,7 +110,7 @@ static void test_button_x_at_W240(void) {
 }
 
 // ---------------------------------------------------------------------------
-// §1.2 headerHit ที่ W = 320 (เขตจากค่า spec: PAUSE 166–206 · THEME 207–240 ·
+// §1.2 headerHit ที่ W = 320 (เขต: WIFI 132–172 · PAUSE 173–206 · THEME 207–240 ·
 // ROTATE 241–282 · y 0–29 เท่านั้น)
 // ---------------------------------------------------------------------------
 
@@ -144,12 +147,15 @@ static void test_headerHit_x_boundaries_at_W320(void) {
     TEST_ASSERT_EQUAL_INT(HIT_THEME, headerHit(207, y, 320));  // t - g
     TEST_ASSERT_EQUAL_INT(HIT_THEME, headerHit(240, y, 320));  // ขอบบน (x < r-g)
     TEST_ASSERT_EQUAL_INT(HIT_ROTATE, headerHit(241, y, 320)); // นอกขอบขวา 1 px → ROTATE
-    // PAUSE 166–206
-    TEST_ASSERT_EQUAL_INT(HIT_NONE, headerHit(165, y, 320));   // นอกขอบซ้าย 1 px
-    TEST_ASSERT_EQUAL_INT(HIT_PAUSE, headerHit(166, y, 320));  // p - s
+    // PAUSE 173–206
+    TEST_ASSERT_EQUAL_INT(HIT_WIFI, headerHit(172, y, 320));   // นอกขอบซ้าย 1 px → WIFI
+    TEST_ASSERT_EQUAL_INT(HIT_PAUSE, headerHit(173, y, 320));  // p - g
     TEST_ASSERT_EQUAL_INT(HIT_PAUSE, headerHit(206, y, 320));  // ขอบล่าง (x < t-g)
     TEST_ASSERT_EQUAL_INT(HIT_THEME, headerHit(207, y, 320));  // นอกขอบขวา 1 px → THEME
-    // พื้นที่ว่างห่างปุ่ม (x 0–165 และเลย 282) → HIT_NONE
+    // WIFI 132–172
+    TEST_ASSERT_EQUAL_INT(HIT_NONE, headerHit(131, y, 320));
+    TEST_ASSERT_EQUAL_INT(HIT_WIFI, headerHit(132, y, 320));
+    // พื้นที่ว่างห่างปุ่ม (x 0–131 และเลย 282) → HIT_NONE
     TEST_ASSERT_EQUAL_INT(HIT_NONE, headerHit(0, y, 320));     // ขอบซ้ายจอ
     TEST_ASSERT_EQUAL_INT(HIT_NONE, headerHit(319, y, 320));   // ขอบขวาจอ (> 282)
 }
@@ -160,7 +166,8 @@ static void test_headerHit_x_sweep_at_W320(void) {
     const int y = 10;
     for (int x = -20; x <= 340; ++x) {
         HeaderHit want;
-        if (x < 166) want = HIT_NONE;        // p - s = 176 - 10
+        if (x < 132) want = HIT_NONE;        // wifi - s = 142 - 10
+        else if (x < 173) want = HIT_WIFI;   // x < p - g = 173
         else if (x <= 206) want = HIT_PAUSE; // x < t - g = 207
         else if (x <= 240) want = HIT_THEME; // x < r - g = 241
         else if (x <= 282) want = HIT_ROTATE; // x <= r + BTN_W + s
@@ -173,13 +180,15 @@ static void test_headerHit_x_sweep_at_W320(void) {
 
 // ---------------------------------------------------------------------------
 // §1.2 headerHit ที่ W = 240 (คำนวณจากสูตร: r=164 t=130 p=96 →
-// PAUSE 86–126 · THEME 127–160 · ROTATE 161–202 · ขอบ y เดิมเพราะไม่ขึ้นกับ W)
+// WIFI 52–92 · PAUSE 93–126 · THEME 127–160 · ROTATE 161–202 · ขอบ y เดิม)
 // ---------------------------------------------------------------------------
 
 static void test_headerHit_w240_boundaries(void) {
     const int y = 10;
-    TEST_ASSERT_EQUAL_INT(HIT_NONE, headerHit(85, y, 240));   // p - s - 1 = 86 - 1
-    TEST_ASSERT_EQUAL_INT(HIT_PAUSE, headerHit(86, y, 240));  // p - s
+    TEST_ASSERT_EQUAL_INT(HIT_NONE, headerHit(51, y, 240));   // wifi - s - 1 = 52 - 1
+    TEST_ASSERT_EQUAL_INT(HIT_WIFI, headerHit(52, y, 240));   // wifi - s
+    TEST_ASSERT_EQUAL_INT(HIT_WIFI, headerHit(92, y, 240));   // p - g - 1
+    TEST_ASSERT_EQUAL_INT(HIT_PAUSE, headerHit(93, y, 240));  // p - g
     TEST_ASSERT_EQUAL_INT(HIT_PAUSE, headerHit(126, y, 240)); // t - g - 1
     TEST_ASSERT_EQUAL_INT(HIT_THEME, headerHit(127, y, 240)); // t - g
     TEST_ASSERT_EQUAL_INT(HIT_THEME, headerHit(160, y, 240)); // r - g - 1
@@ -197,7 +206,8 @@ static void test_headerHit_x_sweep_at_W240(void) {
     const int y = 10;
     for (int x = -20; x <= 260; ++x) {
         HeaderHit want;
-        if (x < 86) want = HIT_NONE;         // p - s = 96 - 10
+        if (x < 52) want = HIT_NONE;         // wifi - s = 62 - 10
+        else if (x < 93) want = HIT_WIFI;    // x < p - g = 93
         else if (x <= 126) want = HIT_PAUSE; // x < t - g = 127
         else if (x <= 160) want = HIT_THEME; // x < r - g = 161
         else if (x <= 202) want = HIT_ROTATE; // x <= r + BTN_W + s
@@ -210,14 +220,14 @@ static void test_headerHit_x_sweep_at_W240(void) {
 
 // Inspector ขั้น B ข้อ 3: ขอบ x ของ PAUSE/THEME เคยตรวจที่ y=10 เท่านั้น
 // → เพิ่มจุดมุม (ขอบซ้าย/ขวาของแต่ละปุ่ม + นอกขอบ 1 px) ที่ y=0 และ y=29
-// ค่าเขตคำนวณจาก spec §1.2: W=320 → PAUSE 166–206 · THEME 207–240 (นอกขวา 241 → ROTATE)
-//                           W=240 → PAUSE 86–126 · THEME 127–160 (นอกขวา 161 → ROTATE)
-//                           นอกซ้ายของ PAUSE (165 / 85) → HIT_NONE
+// ค่าเขต: W=320 → PAUSE 173–206 · THEME 207–240 (นอกขวา 241 → ROTATE)
+//         W=240 → PAUSE 93–126 · THEME 127–160 (นอกขวา 161 → ROTATE)
+//         นอกซ้ายของ PAUSE (172 / 92) → HIT_WIFI (PHASE10 §5.2)
 static void test_headerHit_pause_theme_x_corners_at_y_edges(void) {
     struct Case { int w; int pauseL, pauseR, themeL, themeR, outerL, outerR; };
     const Case cases[2] = {
-        {320, 166, 206, 207, 240, 165, 241},  // §1.2 ค่าที่ spec เขียนไว้ตรง ๆ
-        {240,  86, 126, 127, 160,  85, 161},  // คำนวณจากสูตร §1.2 (p=96, t=130, r=164)
+        {320, 173, 206, 207, 240, 172, 241},  // PHASE10 §5.2
+        {240,  93, 126, 127, 160,  92, 161},  // คำนวณจากสูตร (p=96, t=130, r=164)
     };
     const int ys[2] = {0, 29};  // ขอบในของเขต y (HEADER_H + BTN_HIT_BELOW = 29)
     for (int c = 0; c < 2; ++c) {
@@ -228,7 +238,7 @@ static void test_headerHit_pause_theme_x_corners_at_y_edges(void) {
             snprintf(msg, sizeof(msg), "W=%d PAUSE ขอบซ้าย x=%d y=%d", k.w, k.pauseL, y);
             TEST_ASSERT_EQUAL_INT_MESSAGE(HIT_PAUSE, headerHit(k.pauseL, y, k.w), msg);
             snprintf(msg, sizeof(msg), "W=%d PAUSE นอกซ้าย x=%d y=%d", k.w, k.outerL, y);
-            TEST_ASSERT_EQUAL_INT_MESSAGE(HIT_NONE, headerHit(k.outerL, y, k.w), msg);
+            TEST_ASSERT_EQUAL_INT_MESSAGE(HIT_WIFI, headerHit(k.outerL, y, k.w), msg);
             snprintf(msg, sizeof(msg), "W=%d PAUSE ขอบขวา x=%d y=%d", k.w, k.pauseR, y);
             TEST_ASSERT_EQUAL_INT_MESSAGE(HIT_PAUSE, headerHit(k.pauseR, y, k.w), msg);
             snprintf(msg, sizeof(msg), "W=%d THEME ขอบซ้าย x=%d y=%d", k.w, k.themeL, y);
@@ -237,6 +247,46 @@ static void test_headerHit_pause_theme_x_corners_at_y_edges(void) {
             TEST_ASSERT_EQUAL_INT_MESSAGE(HIT_THEME, headerHit(k.themeR, y, k.w), msg);
             snprintf(msg, sizeof(msg), "W=%d THEME นอกขวา x=%d y=%d", k.w, k.outerR, y);
             TEST_ASSERT_EQUAL_INT_MESSAGE(HIT_ROTATE, headerHit(k.outerR, y, k.w), msg);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PHASE10.md §5.2 ช่องปุ่มที่ 4 WiFi
+// ---------------------------------------------------------------------------
+
+static void test_wifiBtnX_values_and_formula(void) {
+    TEST_ASSERT_EQUAL_INT(142, wifiBtnX(320));
+    TEST_ASSERT_EQUAL_INT(62, wifiBtnX(240));
+    for (int w = 200; w <= 480; w += 8) {
+        TEST_ASSERT_EQUAL_INT(pauseBtnX(w) - BTN_GAP - BTN_W, wifiBtnX(w));
+    }
+}
+
+// §5.2: HIT_WIFI ต่อท้าย enum ค่าเดิมไม่เปลี่ยน
+static void test_headerHit_enum_values(void) {
+    TEST_ASSERT_EQUAL_INT(0, HIT_NONE);
+    TEST_ASSERT_EQUAL_INT(1, HIT_PAUSE);
+    TEST_ASSERT_EQUAL_INT(2, HIT_THEME);
+    TEST_ASSERT_EQUAL_INT(3, HIT_ROTATE);
+    TEST_ASSERT_EQUAL_INT(4, HIT_WIFI);
+    TEST_ASSERT_EQUAL_INT(1, (int)sizeof(HeaderHit));
+}
+
+static void test_headerHit_wifi_corners(void) {
+    const struct { int w, l, r; } cases[2] = {{320, 132, 172}, {240, 52, 92}};
+    for (const auto& k : cases) {
+        const int ys[2] = {0, 29};
+        for (int y : ys) {
+            TEST_ASSERT_EQUAL_INT(HIT_NONE, headerHit(k.l - 1, y, k.w));
+            TEST_ASSERT_EQUAL_INT(HIT_WIFI, headerHit(k.l, y, k.w));
+            TEST_ASSERT_EQUAL_INT(HIT_WIFI, headerHit(k.r, y, k.w));
+            TEST_ASSERT_EQUAL_INT(HIT_PAUSE, headerHit(k.r + 1, y, k.w));
+        }
+        const int outside[3] = {-1, 30, 38};
+        for (int y : outside) {
+            TEST_ASSERT_EQUAL_INT(HIT_NONE, headerHit(k.l, y, k.w));
+            TEST_ASSERT_EQUAL_INT(HIT_NONE, headerHit(k.r, y, k.w));
         }
     }
 }
@@ -343,6 +393,10 @@ int main(int argc, char** argv) {
     RUN_TEST(test_headerHit_w240_boundaries);
     RUN_TEST(test_headerHit_x_sweep_at_W240);
     RUN_TEST(test_headerHit_pause_theme_x_corners_at_y_edges);
+    // PHASE10 §5.2
+    RUN_TEST(test_wifiBtnX_values_and_formula);
+    RUN_TEST(test_headerHit_enum_values);
+    RUN_TEST(test_headerHit_wifi_corners);
     // §1.3 เปลี่ยนหน้า (R-002)
     RUN_TEST(test_shouldAutoTurn_truth_table);
     RUN_TEST(test_pageIndexFor_found);

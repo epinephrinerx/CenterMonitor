@@ -339,9 +339,25 @@ void drawHeader(const UiState& st) {
   uiHomeIcon(hdr, 0, cc.hdrInk2, cc.frame);
   hdr.setTextDatum(ML_DATUM);
   hdr.setTextColor(cc.hdrInk, cc.frame);
-  const char* title = st.snap ? CAT_TITLE[(Category)pageCat[page]] : "AIMonitor";
-  uiDrawString(hdr, title, 30, HEADER_H / 2 + 1, Face::Title);
-  const int titleRight = 30 + uiTextWidth(hdr, title, Face::Title) + 4;
+  // ชื่อหมวดต้องจบก่อนปุ่ม WiFi และเหลือที่ให้สถานะ/จุดหน้า: Title → Body → ตัดท้าย
+  const int right = wifiBtnX(W) - 4;
+  // ที่ที่ต้องเหลือหลังชื่อหมวด: สถานะเต็มคำด้วยฟอนต์ Small หรือจุดหน้า
+  char status[24] = "";
+  if (!st.snap) strlcpy(status, "waiting", sizeof status);
+  else if (st.linkStale) snprintf(status, sizeof status, "stale %lum", (unsigned long)(st.secsSinceFrame / 60));
+  int need = 0;
+  if (status[0]) need = max(12, (int)uiTextWidth(hdr, status, Face::Small));
+  else if (pageCount > 1) need = max(12, 8 * pageCount);
+  char title[12];
+  strlcpy(title, st.snap ? CAT_TITLE[(Category)pageCat[page]] : "AIMonitor", sizeof title);
+  Face titleFace = Face::Title;
+  const int titleW = uiTextWidth(hdr, title, titleFace);
+  if (30 + titleW > right || right - (30 + titleW + 4) < need) {
+    titleFace = Face::Body;
+    fitText(hdr, title, right - 30, titleFace);
+  }
+  uiDrawString(hdr, title, 30, titleFace == Face::Title ? HEADER_H / 2 + 1 : HEADER_H / 2, titleFace);
+  const int titleRight = 30 + uiTextWidth(hdr, title, titleFace) + 4;
 
   char buf[32];
   hdr.setTextDatum(MR_DATUM);
@@ -353,7 +369,9 @@ void drawHeader(const UiState& st) {
     uiDrawString(hdr, buf, W - 6, HEADER_H / 2, Face::Body);
   }
 
-  // ปุ่ม pause + ปุ่มสลับธีม + ปุ่มหมุนจอ (พิกัดเดียวกับ headerHit ใน controls.h)
+  // ปุ่ม WiFi + pause + ปุ่มสลับธีม + ปุ่มหมุนจอ (พิกัดเดียวกับ headerHit ใน controls.h)
+  uiRoundRect(hdr, wifiBtnX(W), BTN_Y, BTN_W, BTN_H, 4, cc.hdrTrack, cc.frame);
+  uiWifiIcon(hdr, wifiBtnX(W) + BTN_W / 2, HEADER_H / 2, cc.hdrInk2, cc.frame);
   uiRoundRect(hdr, pauseBtnX(W), BTN_Y, BTN_W, BTN_H, 4, cc.hdrTrack, cc.frame);
   if (paused) uiPlayIcon(hdr, pauseBtnX(W) + BTN_W / 2, HEADER_H / 2, cc.hdrInk2);
   else uiPauseIcon(hdr, pauseBtnX(W) + BTN_W / 2, HEADER_H / 2, cc.hdrInk2, cc.frame);
@@ -362,13 +380,17 @@ void drawHeader(const UiState& st) {
   uiRoundRect(hdr, rotateBtnX(W), BTN_Y, BTN_W, BTN_H, 4, cc.hdrTrack, cc.frame);
   uiRotateIcon(hdr, rotateBtnX(W) + BTN_W / 2, HEADER_H / 2, cc.hdrInk2, cc.frame);
 
-  // ข้อความสถานะ/จุดบอกหน้า อยู่กึ่งกลางระหว่างชื่อหน้ากับปุ่ม pause
-  const int mid = (titleRight + pauseBtnX(W)) / 2;
-  const int room = pauseBtnX(W) - titleRight - 4;
+  // ข้อความสถานะ/จุดบอกหน้า อยู่กึ่งกลางระหว่างชื่อหน้ากับปุ่ม WiFi
+  const int mid = (titleRight + right) / 2;
+  const int room = right - titleRight;
   hdr.setTextDatum(MC_DATUM);
-  if (!st.snap) {
+  if (room < 12) {
+    // ไม่มีที่พอ
+  } else if (!st.snap) {
     hdr.setTextColor(cc.hdrInk2, cc.frame);
-    if (uiTextWidth(hdr, "waiting", Face::Body) <= room) uiDrawString(hdr, "waiting", mid, HEADER_H / 2, Face::Body);
+    const Face f = uiTextWidth(hdr, status, Face::Body) <= room ? Face::Body : Face::Small;
+    if (f == Face::Small) fitText(hdr, status, room, f);
+    uiDrawString(hdr, status, mid, HEADER_H / 2, f);
   } else if (st.linkStale) {
     snprintf(buf, sizeof buf, "no update %lum", (unsigned long)(st.secsSinceFrame / 60));
     hdr.setTextColor(C_SEV[SEV_VERY_HIGH], cc.frame);
@@ -379,7 +401,7 @@ void drawHeader(const UiState& st) {
       if (f == Face::Small) fitText(hdr, buf, room, f);
     }
     uiDrawString(hdr, buf, mid, HEADER_H / 2, f);
-  } else if (pageCount > 1) {
+  } else if (pageCount > 1 && room >= 8 * pageCount) {
     int dx = min(12, room / pageCount), x = mid - (pageCount - 1) * dx / 2;
     for (int i = 0; i < pageCount; i++, x += dx)
       hdr.fillSmoothCircle(x, HEADER_H / 2, i == page ? 4 : 3, i == page ? cc.hdrInk : cc.hdrTrack, cc.frame);

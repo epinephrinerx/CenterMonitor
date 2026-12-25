@@ -59,3 +59,19 @@ void uiPauseIcon(TFT_eSPI& gfx, int32_t cx, int32_t cy, uint16_t color, uint16_t
 void uiPlayIcon(TFT_eSPI& gfx, int32_t cx, int32_t cy, uint16_t color) {
   gfx.fillTriangle(cx - 4, cy - 5, cx - 4, cy + 5, cx + 4, cy, color);
 }
+
+void uiSysGlyph(TFT_eSPI& gfx, int32_t cx, int32_t cy, uint16_t color, uint16_t bg) {
+  gfx.fillSmoothRoundRect(cx - 5, cy - 5, 10, 8, 2, color, bg);
+  gfx.fillRect(cx - 3, cy - 3, 6, 4, bg);
+  gfx.fillRect(cx - 1, cy + 3, 2, 1, color);
+  gfx.fillRect(cx - 3, cy + 4, 6, 1, color);
+}
+
+void uiAiGlyph(TFT_eSPI& gfx, int32_t cx, int32_t cy, uint16_t color, uint16_t bg) {
+  const float x = static_cast<float>(cx) - 0.5f, y = static_cast<float>(cy) - 0.5f;
+  gfx.drawWedgeLine(x, y, x, y - 4.5f, 1.8f, 0.2f, color, bg);
+  gfx.drawWedgeLine(x, y, x, y + 4.5f, 1.8f, 0.2f, color, bg);
+  gfx.drawWedgeLine(x, y, x - 4.5f, y, 1.8f, 0.2f, color, bg);
+  gfx.drawWedgeLine(x, y, x + 4.5f, y, 1.8f, 0.2f, color, bg);
+  gfx.fillRect(cx - 1, cy - 1, 2, 2, color);  // ขอบของแฉกถัดไปไม่กัดกลางดาว
+}

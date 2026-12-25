@@ -56,11 +56,16 @@ void petViewTick(const feed::Live* live, feed::Link link, uint32_t nowMs) {
 }
 
 void petViewDraw(TFT_eSprite& s, uint32_t nowMs) {
+  petViewDraw(s, nowMs, PetDrawOpts{false, pet::Mood::Waiting, false});
+}
+
+void petViewDraw(TFT_eSprite& s, uint32_t nowMs, const PetDrawOpts& o) {
   const PenguinFx fx{
-      g_engine.mood(),
+      o.overrideMood ? o.mood : g_engine.mood(),
       pet::rank(g_engine.aura()),
       g_engine.lastDelta(),
       static_cast<uint32_t>(nowMs - g_engine.lastDeltaMs()),
+      o.light,
   };
 
 #ifdef PET_TIMING

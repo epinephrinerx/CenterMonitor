@@ -22,6 +22,7 @@ void uiRotationChanged();                        // redraw everything on the nex
 // §6.1a rotate button hit rect (R-ESP-004). x and y are in the current
 // rotation's screen coordinates, as produced by main.cpp's touchPoint().
 bool uiHitRotateButton(int x, int y);
+bool uiHitWifiButton(int x, int y);  // ปุ่มไม่วาดในหน้า Diag: ผู้เรียกไม่ใช้ตอน uiIsDiag()
 
 // Diagnostic page (R-ESP-003 §5).
 void uiSetDiagSource(const feed::Diag* d);

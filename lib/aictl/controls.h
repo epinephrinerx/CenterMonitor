@@ -24,8 +24,9 @@ constexpr int BTN_HIT_BELOW = 1;                // กดเลยขอบล�
 int rotateBtnX(int screenW);  // = screenW - 6 - CLOCK_W - 6 - BTN_W
 int themeBtnX(int screenW);   // = rotateBtnX(screenW) - BTN_GAP - BTN_W
 int pauseBtnX(int screenW);   // = themeBtnX(screenW)  - BTN_GAP - BTN_W
+int wifiBtnX(int screenW);   // = pauseBtnX(screenW)  - BTN_GAP - BTN_W (หน้า AI)
 
-enum HeaderHit : uint8_t { HIT_NONE, HIT_PAUSE, HIT_THEME, HIT_ROTATE };
+enum HeaderHit : uint8_t { HIT_NONE, HIT_PAUSE, HIT_THEME, HIT_ROTATE, HIT_WIFI };
 HeaderHit headerHit(int x, int y, int screenW);
 bool homeHit(int x, int y);  // x 0–27; same y range as headerHit
 

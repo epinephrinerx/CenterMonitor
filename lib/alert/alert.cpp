@@ -21,13 +21,15 @@ Item* next(Out& o, Kind kind) {
   Item* it = &o.items[o.n++];
   it->kind = kind;
   it->text[0] = '\0';
+  it->brief[0] = '\0';
   return it;
 }
 
-void addText(Out& o, Kind kind, const char* text) {
+void addText(Out& o, Kind kind, const char* text, const char* brief) {
   Item* it = next(o, kind);
   if (it == nullptr) return;
   snprintf(it->text, TEXT_LEN, "%s", text);
+  snprintf(it->brief, BRIEF_LEN, "%s", brief);
 }
 
 bool known(int32_t v) { return v != feed::NO_INT; }
@@ -47,7 +49,9 @@ void addHeat(Out& o, const SysIn& s) {
   char buf[TEXT_LEN];
   snprintf(buf, sizeof buf, "%s %ldC %s", cpu ? "CPU" : "GPU", static_cast<long>(heat),
            heat >= MELTDOWN_C ? "very hot" : "hot");
-  addText(o, heat >= MELTDOWN_C ? Kind::Meltdown : Kind::Hot, buf);
+  char brief[BRIEF_LEN];
+  snprintf(brief, sizeof brief, "%s %ldC", cpu ? "CPU" : "GPU", static_cast<long>(heat));
+  addText(o, heat >= MELTDOWN_C ? Kind::Meltdown : Kind::Hot, buf, brief);
 }
 
 void addLoad(Out& o, const SysIn& s) {
@@ -57,7 +61,9 @@ void addLoad(Out& o, const SysIn& s) {
   if (load < LOAD_PCT) return;
   char buf[TEXT_LEN];
   snprintf(buf, sizeof buf, "%s %ld%% load", cpu ? "CPU" : "GPU", static_cast<long>(load));
-  addText(o, Kind::HighLoad, buf);
+  char brief[BRIEF_LEN];
+  snprintf(brief, sizeof brief, "%s %ld%%", cpu ? "CPU" : "GPU", static_cast<long>(load));
+  addText(o, Kind::HighLoad, buf, brief);
 }
 
 void addQuota(Out& o, const QuotaIn& q, Kind kind, const char* word) {
@@ -70,7 +76,9 @@ void addQuota(Out& o, const QuotaIn& q, Kind kind, const char* word) {
   }
   char buf[TEXT_LEN];
   snprintf(buf, sizeof buf, "%s %s %s", name, pct, word);
-  addText(o, kind, buf);
+  char brief[BRIEF_LEN];
+  snprintf(brief, sizeof brief, "%.8s %s", q.name, pct);
+  addText(o, kind, buf, brief);
 }
 
 bool usable(const QuotaIn& q) {
@@ -81,8 +89,8 @@ bool usable(const QuotaIn& q) {
 
 uint8_t collect(const SysIn& s, const AiIn& a, Item* out, uint8_t cap) {
   Out o{out, cap, 0};
-  if (s.lost) addText(o, Kind::SysLost, "SystemMonitor lost");
-  if (a.lost) addText(o, Kind::AiLost, "AIMonitor lost");
+  if (s.lost) addText(o, Kind::SysLost, "SystemMonitor lost", "System lost");
+  if (a.lost) addText(o, Kind::AiLost, "AIMonitor lost", "AI lost");
   if (s.live && !s.lost) {
     addHeat(o, s);
     addLoad(o, s);
@@ -112,6 +120,28 @@ Led ledFor(const Item* items, uint8_t n) {
     }
   }
   return led;
+}
+
+bool fromSystem(Kind k) {
+  return k == Kind::SysLost || k == Kind::Meltdown || k == Kind::Hot || k == Kind::HighLoad;
+}
+
+bool isRed(Kind k) { return k == Kind::Meltdown || k == Kind::QuotaCritical; }
+
+bool moodFor(const Item* items, uint8_t n, pet::Mood& out) {
+  if (items == nullptr || n == 0) return false;
+  bool grinding = false;
+  for (uint8_t i = 0; i < n; i++) {
+    const Kind k = items[i].kind;
+    if (isRed(k)) {
+      out = pet::Mood::Meltdown;
+      return true;
+    }
+    if (k == Kind::Hot || k == Kind::HighLoad || k == Kind::QuotaHigh) grinding = true;
+  }
+  // ที่เหลือมีแต่ SysLost / AiLost
+  out = grinding ? pet::Mood::Grinding : pet::Mood::Waiting;
+  return true;
 }
 
 }  // namespace alert

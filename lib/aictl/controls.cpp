@@ -23,6 +23,8 @@ int themeBtnX(int screenW) { return rotateBtnX(screenW) - BTN_GAP - BTN_W; }
 
 int pauseBtnX(int screenW) { return themeBtnX(screenW) - BTN_GAP - BTN_W; }
 
+int wifiBtnX(int screenW) { return pauseBtnX(screenW) - BTN_GAP - BTN_W; }
+
 HeaderHit headerHit(int x, int y, int screenW) {
   // นอกแถวปุ่ม (รวมกดเลยขอบล่างแถบบนเกิน 1 px) ไม่โดนปุ่มใด
   if (y < 0 || y > HEADER_H + BTN_HIT_BELOW) return HIT_NONE;
@@ -31,7 +33,8 @@ HeaderHit headerHit(int x, int y, int screenW) {
   const int s = BTN_HIT_SLACK;  // ขยายพื้นที่กดเผื่อ touch คลาดเล็กน้อย
   if (x >= r - g && x <= r + BTN_W + s) return HIT_ROTATE;
   if (x >= t - g && x < r - g) return HIT_THEME;
-  if (x >= p - s && x < t - g) return HIT_PAUSE;
+  if (x >= p - g && x < t - g) return HIT_PAUSE;
+  if (x >= wifiBtnX(screenW) - s && x < p - g) return HIT_WIFI;
   return HIT_NONE;
 }
 

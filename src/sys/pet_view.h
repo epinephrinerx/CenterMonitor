@@ -2,6 +2,7 @@
 #include <TFT_eSPI.h>
 #include "feed.h"
 #include "fmt.h"
+#include "pet.h"
 
 namespace sysv {
 struct PetHud {
@@ -19,6 +20,13 @@ void petViewTick(const feed::Live* live, feed::Link link, uint32_t nowMs);
 // Draw the 160×140 pet area into `s` (already created by the UI, 16- or 8-bit). Called every 66 ms.
 // Not called when the pet sprite could not be allocated (§6).
 void petViewDraw(TFT_eSprite& s, uint32_t nowMs);
+// ตัวเลือกของหน้า Center: override หน้าตาที่วาด (Engine ไม่รู้) และพื้นสว่าง
+struct PetDrawOpts {
+  bool overrideMood;
+  pet::Mood mood;
+  bool light;
+};
+void petViewDraw(TFT_eSprite& s, uint32_t nowMs, const PetDrawOpts& o);
 void petViewTap();  // short tap outside the rotate button (§6.1a)
 PetHud petHud();
 }  // namespace sysv

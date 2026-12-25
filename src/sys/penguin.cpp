@@ -92,14 +92,22 @@ void drawPenguin(TFT_eSprite& s, const PenguinFx& fx, uint32_t nowMs) {
   const int32_t cx = 80;
   const int32_t cy = 74 + bob;
 
+  // พื้นสว่าง (หน้า Center) เปลี่ยนเฉพาะพื้นและป้ายในภาพ; ตัว pet คงเดิม
+  const uint16_t cPanel = fx.light ? rgb(0xffffff) : C_PANEL;
+  const uint16_t cWord = fx.light ? rgb(0x6b6a65) : C_INK;
+  const uint16_t cZ = fx.light ? rgb(0x6b6a65) : C_MUTED;
+  const uint16_t cAccent = fx.light ? rgb(0xb36b00) : C_YELLOW;
+  const uint16_t cPlus = fx.light ? rgb(0x1f8a3b) : C_PLUS;
+  const uint16_t cMinus = fx.light ? rgb(0xc62828) : C_MINUS;
+
   // 1. Fill sprite with panel
-  s.fillSprite(C_PANEL);
+  s.fillSprite(cPanel);
 
   // 2. Headband
   s.fillCircle(cx, cy - 2, 50, C_OUTLINE);
   s.fillCircle(cx, cy - 2, 47, C_BAND);
   s.fillCircle(cx, cy - 2, 43, C_OUTLINE);
-  s.fillRect(cx - 51, cy - 2, 103, 54, C_PANEL);
+  s.fillRect(cx - 51, cy - 2, 103, 54, cPanel);
 
   // 3. Aura ring
   uint32_t ringPeriod = 4000;
@@ -109,7 +117,8 @@ void drawPenguin(TFT_eSprite& s, const PenguinFx& fx, uint32_t nowMs) {
     ringPeriod = 8000;
   }
   const float phaseDeg = 360.0f * static_cast<float>(nowMs % ringPeriod) / static_cast<float>(ringPeriod);
-  const uint32_t hex = ringHex(fx.mood);
+  uint32_t hex = ringHex(fx.mood);
+  if (fx.light && hex == 0xffc400) hex = 0xb36b00;  // วง Vibing บนพื้นขาว: ทั้งจุดคู่และคี่
   const uint16_t cEven = rgb(hex);
   const uint16_t cOdd = rgb(dimHalf(hex));
   for (int i = 0; i < 12; ++i) {
@@ -202,7 +211,7 @@ void drawPenguin(TFT_eSprite& s, const PenguinFx& fx, uint32_t nowMs) {
   if (sleeping) {
     const int32_t zy = cy - 36 - static_cast<int32_t>((nowMs % 2000) / 200);
     s.setTextDatum(TL_DATUM);
-    s.setTextColor(C_MUTED, C_PANEL);
+    s.setTextColor(cZ, cPanel);
     uiDrawString(s, "z", cx + 40, zy, Face::Body);
   }
 
@@ -214,22 +223,22 @@ void drawPenguin(TFT_eSprite& s, const PenguinFx& fx, uint32_t nowMs) {
       std::snprintf(buf, sizeof(buf), "%ld", static_cast<long>(fx.delta));
     }
     s.setTextDatum(MC_DATUM);
-    s.setTextColor(fx.delta > 0 ? C_PLUS : C_MINUS, C_PANEL);
+    s.setTextColor(fx.delta > 0 ? cPlus : cMinus, cPanel);
     uiDrawString(s, buf, cx + 44, cy - 44 - static_cast<int32_t>(fx.deltaAgeMs / 150), Face::Body);
   }
 
   // 12. Mood label
-  s.fillRect(4, 4, 3, 12, C_YELLOW);
+  s.fillRect(4, 4, 3, 12, cAccent);
   s.setTextDatum(TL_DATUM);
-  s.setTextColor(C_INK, C_PANEL);
+  s.setTextColor(cWord, cPanel);
   uiDrawString(s, pet::moodWord(fx.mood), 12, 5, Face::Body);
 
   // 13. Rank
   if (fx.rank != nullptr && fx.rank[0] != '\0') {
     const int32_t w = uiTextWidth(s, fx.rank, Face::Body);
-    uiRoundRect(s, 150 - w, 3, w + 8, 16, 3, C_YELLOW, C_PANEL);
+    uiRoundRect(s, 150 - w, 3, w + 8, 16, 3, cAccent, cPanel);
     s.setTextDatum(TR_DATUM);
-    s.setTextColor(C_YELLOW, C_PANEL);
+    s.setTextColor(cAccent, cPanel);
     uiDrawString(s, fx.rank, 154, 4, Face::Body);
   }
 }

@@ -1,6 +1,8 @@
 // test/test_alert/test_alert.cpp
 // Test Author — Phase 2A (R-CM-002), spec §4 and §11 rulings 3, 7, 9, 12(d).
 // Oracle written from the spec only (lib/alert was not read).
+// Phase 10 (R-CM-015): PHASE10.md §4.1, §4.2 and §11 ruling 7 (brief, fromSystem, isRed, moodFor).
+// Phase 10 oracle written from the spec only (the Phase 10 lib/alert changes were not read).
 // Session/Weekly tie selection is the caller's responsibility and is not tested here.
 
 #ifdef ARDUINO
@@ -9,10 +11,12 @@
 #include <unity.h>
 #include <math.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "feed.h"
 #include "alert.h"
+#include "pet.h"
 
 using namespace alert;
 
@@ -681,6 +685,235 @@ static void test_led_for_table_and_combinations(void) {
     TEST_ASSERT_TRUE(ledFor(redThenYellow2, 2) == Led::Red);
 }
 
+// ---------------------------------------------------------------------------
+// Phase 10 — PHASE10.md §4.1, §4.2, §11.7
+// ---------------------------------------------------------------------------
+
+static const Kind ALL_KINDS[] = {Kind::SysLost,       Kind::AiLost,   Kind::Meltdown, Kind::Hot,
+                                 Kind::HighLoad,      Kind::QuotaCritical, Kind::QuotaHigh};
+
+static void assertBrief(const char* want, const Item& it) {
+    TEST_ASSERT_NOT_NULL_MESSAGE(memchr(it.brief, '\0', BRIEF_LEN), "Item::brief not NUL-terminated");
+    TEST_ASSERT_EQUAL_STRING(want, it.brief);
+}
+
+static void test_brief_len_constant(void) {
+    TEST_ASSERT_EQUAL_UINT8(16, BRIEF_LEN);
+    TEST_ASSERT_EQUAL_UINT(16u, sizeof(Item::brief));
+}
+
+static void test_brief_lost(void) {
+    Item out[4];
+    memset(out, 0xAA, sizeof(out));
+    SysIn s = quietSys();
+    s.lost = true;
+    AiIn a = quietAi();
+    a.lost = true;
+    TEST_ASSERT_EQUAL_UINT8(2, collect(s, a, out, 4));
+    TEST_ASSERT_TRUE(out[0].kind == Kind::SysLost);
+    assertBrief("System lost", out[0]);
+    TEST_ASSERT_EQUAL_STRING("SystemMonitor lost", out[0].text);
+    TEST_ASSERT_TRUE(out[1].kind == Kind::AiLost);
+    assertBrief("AI lost", out[1]);
+    TEST_ASSERT_EQUAL_STRING("AIMonitor lost", out[1].text);
+}
+
+static void test_brief_heat_and_load(void) {
+    Item out[4];
+    AiIn a = quietAi();
+
+    // Meltdown on CPU, HighLoad on GPU
+    SysIn s = quietSys();
+    s.cpuTemp = 92;
+    s.gpuTemp = 80;
+    s.cpu = 40;
+    s.gpu = 85;
+    memset(out, 0xAA, sizeof(out));
+    TEST_ASSERT_EQUAL_UINT8(2, collect(s, a, out, 4));
+    TEST_ASSERT_TRUE(out[0].kind == Kind::Meltdown);
+    assertBrief("CPU 92C", out[0]);
+    TEST_ASSERT_TRUE(out[1].kind == Kind::HighLoad);
+    assertBrief("GPU 85%", out[1]);
+
+    // Meltdown on GPU, HighLoad on CPU
+    s.cpuTemp = 60;
+    s.gpuTemp = 92;
+    s.cpu = 85;
+    s.gpu = 10;
+    TEST_ASSERT_EQUAL_UINT8(2, collect(s, a, out, 4));
+    assertBrief("GPU 92C", out[0]);
+    assertBrief("CPU 85%", out[1]);
+
+    // Hot (not Meltdown); tie picks CPU for both
+    s.cpuTemp = 80;
+    s.gpuTemp = 80;
+    s.cpu = 100;
+    s.gpu = 100;
+    TEST_ASSERT_EQUAL_UINT8(2, collect(s, a, out, 4));
+    TEST_ASSERT_TRUE(out[0].kind == Kind::Hot);
+    assertBrief("CPU 80C", out[0]);
+    assertBrief("CPU 100%", out[1]);
+
+    // Unknown CPU -> GPU picked
+    s = unknownSys(true, false);
+    s.gpuTemp = 76;
+    s.gpu = 71;
+    TEST_ASSERT_EQUAL_UINT8(2, collect(s, a, out, 4));
+    assertBrief("GPU 76C", out[0]);
+    assertBrief("GPU 71%", out[1]);
+}
+
+static void test_brief_quota_name_cut_8(void) {
+    Item out[6];
+    memset(out, 0xAA, sizeof(out));
+    SysIn s = quietSys();
+    AiIn a = quietAi();
+    a.count = 6;
+    a.q[0] = makeQuota("Claude", SEV_CRITICAL, true, 96.0f);
+    a.q[1] = makeQuota("Perplexity", SEV_CRITICAL, true, 100.0f);
+    a.q[2] = makeQuota("12345678", SEV_CRITICAL, true, 94.6f);    // exactly 8: kept, lroundf
+    a.q[3] = makeQuota("123456789", SEV_HIGH, true, 75.4f);       // 9 -> 8
+    a.q[4] = makeQuota("Antigravity", SEV_VERY_HIGH, true, 88.5f);
+    a.q[5] = makeQuota("A", SEV_HIGH, true, 70.0f);
+
+    TEST_ASSERT_EQUAL_UINT8(6, collect(s, a, out, 6));
+    assertBrief("Claude 96%", out[0]);
+    assertBrief("Perplexi 100%", out[1]);
+    assertBrief("12345678 95%", out[2]);
+    assertBrief("12345678 75%", out[3]);
+    assertBrief("Antigrav 89%", out[4]);
+    assertBrief("A 70%", out[5]);
+
+    // text keeps its own 10-character cut
+    TEST_ASSERT_EQUAL_STRING("Perplexity 100% critical", out[1].text);
+    TEST_ASSERT_EQUAL_STRING("123456789 75% high", out[3].text);
+    TEST_ASSERT_EQUAL_STRING("Antigravit 89% high", out[4].text);
+}
+
+static void test_brief_quota_missing_and_clamped_pct(void) {
+    Item out[6];
+    memset(out, 0xAA, sizeof(out));
+    SysIn s = quietSys();
+    AiIn a = quietAi();
+    a.count = 6;
+    a.q[0] = makeQuota("Claude", SEV_CRITICAL, false, 50.0f);
+    a.q[1] = makeQuota("Cursor", SEV_CRITICAL, true, NAN);
+    a.q[2] = makeQuota("OverCritical", SEV_CRITICAL, true, 135.7f);
+    a.q[3] = makeQuota("Codex", SEV_HIGH, false, 80.0f);
+    a.q[4] = makeQuota("LongServiceName", SEV_VERY_HIGH, true, NAN);
+    a.q[5] = makeQuota("Neg", SEV_HIGH, true, -12.4f);
+
+    TEST_ASSERT_EQUAL_UINT8(6, collect(s, a, out, 6));
+    assertBrief("Claude --", out[0]);
+    assertBrief("Cursor --", out[1]);
+    assertBrief("OverCrit 100%", out[2]);
+    assertBrief("Codex --", out[3]);
+    assertBrief("LongServ --", out[4]);
+    assertBrief("Neg 0%", out[5]);
+}
+
+static void test_brief_respects_cap(void) {
+    Item out[2];
+    SysIn s = quietSys();
+    s.cpuTemp = 90;
+    s.cpu = 85;
+    AiIn a = quietAi();
+    strcpy(out[1].brief, "SENTINEL");
+    TEST_ASSERT_EQUAL_UINT8(1, collect(s, a, out, 1));
+    assertBrief("CPU 90C", out[0]);
+    TEST_ASSERT_EQUAL_STRING("SENTINEL", out[1].brief);
+}
+
+static void test_from_system_and_is_red_all_kinds(void) {
+    const struct {
+        Kind kind;
+        bool system;
+        bool red;
+    } table[] = {
+        {Kind::SysLost, true, false},       {Kind::AiLost, false, false},
+        {Kind::Meltdown, true, true},       {Kind::Hot, true, false},
+        {Kind::HighLoad, true, false},      {Kind::QuotaCritical, false, true},
+        {Kind::QuotaHigh, false, false},
+    };
+    for (const auto& row : table) {
+        char msg[24];
+        snprintf(msg, sizeof msg, "kind %d", (int)row.kind);
+        TEST_ASSERT_TRUE_MESSAGE(fromSystem(row.kind) == row.system, msg);
+        TEST_ASSERT_TRUE_MESSAGE(isRed(row.kind) == row.red, msg);
+        Item it{};
+        it.kind = row.kind;
+        TEST_ASSERT_TRUE_MESSAGE((ledFor(&it, 1) == Led::Red) == isRed(row.kind), msg);
+    }
+}
+
+// §11.7: false leaves `out` untouched. Cooking is never a moodFor result, so it is a safe sentinel.
+static void test_mood_for_empty_leaves_out_untouched(void) {
+    Item items[2]{};
+    items[0].kind = Kind::Meltdown;
+    const pet::Mood sentinels[] = {pet::Mood::Cooking, pet::Mood::Asleep, pet::Mood::Meltdown};
+    for (pet::Mood sentinel : sentinels) {
+        pet::Mood out = sentinel;
+        TEST_ASSERT_FALSE(moodFor(items, 0, out));
+        TEST_ASSERT_TRUE(out == sentinel);
+        TEST_ASSERT_FALSE(moodFor(nullptr, 0, out));
+        TEST_ASSERT_TRUE(out == sentinel);
+        TEST_ASSERT_FALSE(moodFor(nullptr, 3, out));
+        TEST_ASSERT_TRUE(out == sentinel);
+    }
+}
+
+static int moodRank(Kind k) {
+    if (k == Kind::Meltdown || k == Kind::QuotaCritical) return 3;
+    if (k == Kind::Hot || k == Kind::HighLoad || k == Kind::QuotaHigh) return 2;
+    return 1;  // SysLost, AiLost
+}
+
+static pet::Mood moodOfRank(int r) {
+    return r == 3 ? pet::Mood::Meltdown : (r == 2 ? pet::Mood::Grinding : pet::Mood::Waiting);
+}
+
+static void test_mood_for_each_kind_alone(void) {
+    for (Kind k : ALL_KINDS) {
+        Item it{};
+        it.kind = k;
+        pet::Mood out = pet::Mood::Cooking;
+        char msg[24];
+        snprintf(msg, sizeof msg, "kind %d", (int)k);
+        TEST_ASSERT_TRUE_MESSAGE(moodFor(&it, 1, out), msg);
+        TEST_ASSERT_TRUE_MESSAGE(out == moodOfRank(moodRank(k)), msg);
+    }
+}
+
+static void test_mood_for_priority_every_ordered_pair(void) {
+    for (Kind first : ALL_KINDS) {
+        for (Kind second : ALL_KINDS) {
+            Item items[2]{};
+            items[0].kind = first;
+            items[1].kind = second;
+            const int r = moodRank(first) > moodRank(second) ? moodRank(first) : moodRank(second);
+            pet::Mood out = pet::Mood::Cooking;
+            char msg[32];
+            snprintf(msg, sizeof msg, "kinds %d,%d", (int)first, (int)second);
+            TEST_ASSERT_TRUE_MESSAGE(moodFor(items, 2, out), msg);
+            TEST_ASSERT_TRUE_MESSAGE(out == moodOfRank(r), msg);
+        }
+    }
+}
+
+static void test_mood_for_respects_n(void) {
+    Item items[3]{};
+    items[0].kind = Kind::SysLost;
+    items[1].kind = Kind::Hot;
+    items[2].kind = Kind::QuotaCritical;
+    pet::Mood out = pet::Mood::Cooking;
+    TEST_ASSERT_TRUE(moodFor(items, 1, out));
+    TEST_ASSERT_TRUE(out == pet::Mood::Waiting);
+    TEST_ASSERT_TRUE(moodFor(items, 2, out));
+    TEST_ASSERT_TRUE(out == pet::Mood::Grinding);
+    TEST_ASSERT_TRUE(moodFor(items, 3, out));
+    TEST_ASSERT_TRUE(out == pet::Mood::Meltdown);
+}
+
 static int runAllTests(void) {
     UNITY_BEGIN();
     RUN_TEST(test_constants_and_severity_values);
@@ -696,6 +929,17 @@ static int runAllTests(void) {
     RUN_TEST(test_ordering_across_kinds_and_service_order);
     RUN_TEST(test_cap_truncation);
     RUN_TEST(test_led_for_table_and_combinations);
+    RUN_TEST(test_brief_len_constant);
+    RUN_TEST(test_brief_lost);
+    RUN_TEST(test_brief_heat_and_load);
+    RUN_TEST(test_brief_quota_name_cut_8);
+    RUN_TEST(test_brief_quota_missing_and_clamped_pct);
+    RUN_TEST(test_brief_respects_cap);
+    RUN_TEST(test_from_system_and_is_red_all_kinds);
+    RUN_TEST(test_mood_for_empty_leaves_out_untouched);
+    RUN_TEST(test_mood_for_each_kind_alone);
+    RUN_TEST(test_mood_for_priority_every_ordered_pair);
+    RUN_TEST(test_mood_for_respects_n);
     return UNITY_END();
 }
 
