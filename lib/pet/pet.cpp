@@ -355,6 +355,13 @@ uint8_t Engine::pages() const { return hasTicked_ ? pageCount(mood_) : 0; }
 int32_t Engine::lastDelta() const { return lastDelta_; }
 uint32_t Engine::lastDeltaMs() const { return lastDeltaMs_; }
 
+int32_t scaled(int32_t v, Scale k) {
+  if (k.num <= 0 || k.den <= 0) return v;
+  const int64_t p = static_cast<int64_t>(v) * k.num;
+  const int64_t half = k.den / 2;
+  return static_cast<int32_t>((p >= 0 ? p + half : p - half) / k.den);
+}
+
 bool Engine::needsSave(uint32_t nowMs) const {
   return aura_ != savedAura_ &&
          static_cast<uint32_t>(nowMs - lastSaveMs_) >= SAVE_MS;

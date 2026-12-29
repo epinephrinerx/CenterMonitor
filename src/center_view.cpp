@@ -18,7 +18,6 @@ namespace {
 
 // พิกัดตาม spec เฟส 10 §2.1
 constexpr int PET_X = 2, PET_Y = 31, PET_W = 128, PET_H = 112;
-constexpr int PET_SRC_W = 160, PET_SRC_H = 140;
 constexpr int AL_X = 2, AL_Y = 145, AL_W = 128, AL_H = 80;
 constexpr int AL_INNER_W = 120, AL_LINES = 4, AL_LINE_H = 13, AL_BODY_Y = 166;
 constexpr int AL_ICON_X = 6, AL_TEXT_X = 20, AL_TEXT_W = AL_X + AL_W - 4 - AL_TEXT_X;
@@ -121,16 +120,9 @@ void drawPet(const CenterIn& in, bool full) {
   }
   sysv::PetDrawOpts opts{false, pet::Mood::Waiting, leftLight};
   opts.overrideMood = alert::moodFor(in.alerts, in.alertCount, opts.mood);
+  opts.scale = pet::Scale{4, 5};    // 160x140 -> PET_W x PET_H, drawn at that size
   sysv::petViewDraw(*s, in.now, opts);
-  static uint16_t row[PET_W];
-  const bool swap = tft.getSwapBytes();
-  tft.setSwapBytes(true);
-  for (int dy = 0; dy < PET_H; dy++) {
-    const int sy = dy * PET_SRC_H / PET_H;
-    for (int dx = 0; dx < PET_W; dx++) row[dx] = s->readPixel(dx * PET_SRC_W / PET_W, sy);
-    tft.pushImage(PET_X, PET_Y + dy, PET_W, 1, row);
-  }
-  tft.setSwapBytes(swap);
+  s->pushSprite(PET_X, PET_Y, 0, 0, PET_W, PET_H);
 }
 
 // ---------- SystemMonitor ----------

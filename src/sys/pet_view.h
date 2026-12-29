@@ -25,6 +25,7 @@ struct PetDrawOpts {
   bool overrideMood;
   pet::Mood mood;
   bool light;
+  pet::Scale scale;    // zero-initialised = full size
 };
 void petViewDraw(TFT_eSprite& s, uint32_t nowMs, const PetDrawOpts& o);
 void petViewTap();  // short tap outside the rotate button (§6.1a)

@@ -17,6 +17,10 @@ constexpr uint32_t PAGE_MS = 30000;       // auto page advance
 constexpr uint32_t SAVE_MS = 60000;       // NVS write spacing
 constexpr size_t MSG_LEN = 128;
 
+// Drawing size as num/den: {1,1} is full size. num or den <= 0 (a zero-initialised Scale) is {1,1}.
+struct Scale { int num; int den; };
+int32_t scaled(int32_t v, Scale k);       // rounds half away from zero: scaled(-v) == -scaled(v)
+
 const char* moodWord(Mood m);             // §3.1 table, lower case
 Mood rawMood(const feed::Live* live, feed::Link link);   // §3.1, no hysteresis
 int32_t auraDelta(Mood m);                // §3.3

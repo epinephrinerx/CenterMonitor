@@ -66,6 +66,7 @@ void petViewDraw(TFT_eSprite& s, uint32_t nowMs, const PetDrawOpts& o) {
       g_engine.lastDelta(),
       static_cast<uint32_t>(nowMs - g_engine.lastDeltaMs()),
       o.light,
+      o.scale,
   };
 
 #ifdef PET_TIMING

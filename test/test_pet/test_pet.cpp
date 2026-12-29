@@ -9,6 +9,7 @@
 #include <math.h>
 #include <string.h>
 #include <stdint.h>
+#include <limits.h>
 #include <stddef.h>
 #include "feed.h"
 #include "fmt.h"
@@ -1517,6 +1518,87 @@ void test_pet_wraparound_save() {
 // ============================================================================
 // Unity test runner
 // ============================================================================
+// ============================================================================
+// PHASE14 §2, §5, §11.7: pet::Scale / pet::scaled
+// (the drawing code that uses them needs TFT_eSPI and is not native-testable)
+// ============================================================================
+
+void test_pet_scaled_identity() {
+  const pet::Scale one = {1, 1};
+  for (int32_t v = -200; v <= 200; ++v) TEST_ASSERT_EQUAL_INT32(v, pet::scaled(v, one));
+  const int32_t edges[] = {INT32_MIN, INT32_MIN + 1, -1000000, 1000000, INT32_MAX};
+  for (int32_t v : edges) TEST_ASSERT_EQUAL_INT32(v, pet::scaled(v, one));
+}
+
+void test_pet_scaled_home_values() {
+  // §5 table for {4,5}; §4: 160x140 becomes the 128x112 pet box
+  const pet::Scale home = {4, 5};
+  const int32_t table[][2] = {{0, 0},    {1, 1},    {2, 2},     {14, 11},   {-14, -11},
+                              {74, 59},  {80, 64},  {60, 48},   {140, 112}, {160, 128},
+                              {-1, -1},  {-2, -2},  {-74, -59}, {-160, -128}};
+  for (const auto& row : table) TEST_ASSERT_EQUAL_INT32(row[1], pet::scaled(row[0], home));
+}
+
+void test_pet_scaled_rounds_half_away_from_zero() {
+  const pet::Scale half = {1, 2};
+  TEST_ASSERT_EQUAL_INT32(3, pet::scaled(5, half));
+  TEST_ASSERT_EQUAL_INT32(-3, pet::scaled(-5, half));
+  TEST_ASSERT_EQUAL_INT32(1, pet::scaled(1, half));
+  TEST_ASSERT_EQUAL_INT32(-1, pet::scaled(-1, half));
+  TEST_ASSERT_EQUAL_INT32(2, pet::scaled(3, half));
+  TEST_ASSERT_EQUAL_INT32(-2, pet::scaled(-3, half));
+  const pet::Scale third = {1, 3};            // odd den: below and above one half
+  TEST_ASSERT_EQUAL_INT32(0, pet::scaled(1, third));
+  TEST_ASSERT_EQUAL_INT32(0, pet::scaled(-1, third));
+  TEST_ASSERT_EQUAL_INT32(1, pet::scaled(2, third));
+  TEST_ASSERT_EQUAL_INT32(-1, pet::scaled(-2, third));
+  const pet::Scale up = {3, 2};               // enlarging: 4.5 -> 5
+  TEST_ASSERT_EQUAL_INT32(5, pet::scaled(3, up));
+  TEST_ASSERT_EQUAL_INT32(-5, pet::scaled(-3, up));
+}
+
+void test_pet_scaled_is_symmetric_and_nearest() {
+  const pet::Scale scales[] = {{1, 1}, {4, 5}, {1, 2}, {1, 3}, {2, 3}, {3, 2}, {5, 4}, {7, 8}};
+  for (const pet::Scale& k : scales) {
+    for (int32_t v = -200; v <= 200; ++v) {
+      const int32_t r = pet::scaled(v, k);
+      TEST_ASSERT_EQUAL_INT32(-r, pet::scaled(-v, k));
+      // |r - v*num/den| <= 1/2, and an exact half goes away from zero
+      const int32_t mag = v < 0 ? -v : v;
+      TEST_ASSERT_EQUAL_INT32((2 * mag * k.num + k.den) / (2 * k.den), r < 0 ? -r : r);
+      TEST_ASSERT_TRUE(v >= 0 ? r >= 0 : r <= 0);
+    }
+  }
+}
+
+void test_pet_scaled_invalid_scale_is_identity() {
+  // §2: num <= 0 or den <= 0 means {1,1}; §11.7: a field left out of brace init is {0,0}
+  const pet::Scale bad[] = {{0, 0},  {0, 5},   {4, 0},         {-4, 5},
+                            {4, -5}, {-4, -5}, {INT32_MIN, 1}, {1, INT32_MIN}};
+  const int32_t values[] = {INT32_MIN, -160, -5, -1, 0, 1, 5, 160, INT32_MAX};
+  for (const pet::Scale& k : bad)
+    for (int32_t v : values) TEST_ASSERT_EQUAL_INT32(v, pet::scaled(v, k));
+  const pet::Scale omitted = {};
+  TEST_ASSERT_EQUAL_INT32(160, pet::scaled(160, omitted));
+  const pet::Scale partial = {4};
+  TEST_ASSERT_EQUAL_INT32(160, pet::scaled(160, partial));
+}
+
+void test_pet_scaled_large_values_do_not_overflow() {
+  // §11.7: int64 intermediate
+  const pet::Scale home = {4, 5};
+  TEST_ASSERT_EQUAL_INT32(800000, pet::scaled(1000000, home));
+  TEST_ASSERT_EQUAL_INT32(-800000, pet::scaled(-1000000, home));
+  // v * num no longer fits in int32 from here on
+  TEST_ASSERT_EQUAL_INT32(1600000000, pet::scaled(2000000000, home));
+  TEST_ASSERT_EQUAL_INT32(-1600000000, pet::scaled(-2000000000, home));
+  TEST_ASSERT_EQUAL_INT32(1717986918, pet::scaled(INT32_MAX, home));   // .6 -> up
+  TEST_ASSERT_EQUAL_INT32(-1717986918, pet::scaled(INT32_MIN, home));  // .4 -> toward zero
+  const pet::Scale same = {100000, 100000};
+  TEST_ASSERT_EQUAL_INT32(INT32_MAX, pet::scaled(INT32_MAX, same));
+  TEST_ASSERT_EQUAL_INT32(-160, pet::scaled(-160, same));
+}
+
 
 static int runAllTests() {
   UNITY_BEGIN();
@@ -1582,6 +1664,14 @@ static int runAllTests() {
   RUN_TEST(test_pet_wraparound_aura_step);
   RUN_TEST(test_pet_wraparound_page_advance);
   RUN_TEST(test_pet_wraparound_save);
+
+  // PHASE14
+  RUN_TEST(test_pet_scaled_identity);
+  RUN_TEST(test_pet_scaled_home_values);
+  RUN_TEST(test_pet_scaled_rounds_half_away_from_zero);
+  RUN_TEST(test_pet_scaled_is_symmetric_and_nearest);
+  RUN_TEST(test_pet_scaled_invalid_scale_is_identity);
+  RUN_TEST(test_pet_scaled_large_values_do_not_overflow);
 
   return UNITY_END();
 }
