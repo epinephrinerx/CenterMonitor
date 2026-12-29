@@ -10,7 +10,7 @@ from pathlib import Path
 import serial
 from serial.tools import list_ports
 
-from . import flash
+from . import flash, shutdown
 from .detect import find_board
 
 
@@ -232,6 +232,8 @@ class FlashWindow:
             marker = None
             try:
                 marker = _flash_marker()
+                if shutdown.quitting.is_set():    # after the marker (PHASE13 §11.15)
+                    raise flash.FlashError("Bridge is quitting. Flash cancelled.")
                 if self.bridge and (
                     str(self.bridge.config.get("board", "")).strip().casefold() == "auto" or
                     selected_port.casefold() == str(self.bridge.config.get("board", "")).casefold()

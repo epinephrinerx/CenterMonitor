@@ -10,8 +10,8 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-CloseApplications=yes
-AppMutex=CenterMonitorBridgeMutex
+; StopBridge closes the Bridge itself; no AppMutex prompt (PHASE13 §4).
+CloseApplications=no
 OutputDir=Output
 OutputBaseFilename=CenterMonitor-Setup-{#AppVersion}
 Uninstallable=yes
@@ -92,23 +92,57 @@ begin
   Result := BoardPort;
 end;
 
-function StopBridge: Boolean;
-var Code: Integer;
+function GetTickCount: DWord;
+external 'GetTickCount@kernel32.dll stdcall';
+
+function BridgeProcessRunning: Boolean;
+// Anything that goes wrong counts as "still running".
+var
+  Code: Integer;
+  ListPath, Command: String;
+  Raw: AnsiString;
 begin
-  Result := False;
-  if CheckForMutexes('CenterMonitorFlashMutex') then exit;
   Result := True;
-  if not CheckForMutexes('CenterMonitorBridgeMutex') then exit;
+  ListPath := ExpandConstant('{tmp}\cmtasks.txt');
+  DeleteFile(ListPath);
+  Command := '/D /S /C "' + Quote(ExpandConstant('{sys}\tasklist.exe')) +
+    ' /FO CSV /NH /FI "IMAGENAME eq CenterMonitorBridge.exe" > ' + Quote(ListPath) + '"';
+  if not Exec(ExpandConstant('{cmd}'), Command, '', SW_HIDE, ewWaitUntilTerminated, Code) then exit;
+  if Code <> 0 then exit;
+  if not LoadStringFromFile(ListPath, Raw) then exit;
+  Result := Pos('CENTERMONITORBRIDGE.EXE', Uppercase(String(Raw))) > 0;
+end;
+
+function StopBridge: String;
+// '' when the Bridge is gone, otherwise the message to show.
+var
+  Code: Integer;
+  Start: DWord;
+begin
+  if CheckForMutexes('CenterMonitorFlashMutex') then
+  begin
+    Result := 'CenterMonitor is busy or firmware flashing is in progress. Wait for flashing to finish and close the bridge before retrying.';
+    exit;
+  end;
+  // Always: a stuck Bridge may have released its mutex already. No /T.
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM CenterMonitorBridge.exe /F',
     '', SW_HIDE, ewWaitUntilTerminated, Code);
-  Result := not CheckForMutexes('CenterMonitorBridgeMutex');
+  Start := GetTickCount;
+  repeat
+    if not CheckForMutexes('CenterMonitorBridgeMutex') then
+      if not BridgeProcessRunning then
+      begin
+        Result := '';
+        exit;
+      end;
+    Sleep(250);
+  until GetTickCount - Start >= 10000;
+  Result := 'CenterMonitor Bridge could not be closed. Close it in Task Manager, then retry.';
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  Result := '';
-  if not StopBridge then
-    Result := 'CenterMonitor is busy or firmware flashing is in progress. Wait for flashing to finish and close the bridge before retrying.';
+  Result := StopBridge;
 end;
 
 procedure InitializeWizard;
@@ -394,10 +428,12 @@ begin
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var Problem: String;
 begin
   if CurUninstallStep <> usUninstall then exit;
-  if not StopBridge then
-    RaiseException('Firmware flashing is in progress or the bridge is busy. Close it after flashing finishes, then retry uninstall.');
+  Problem := StopBridge;
+  if Problem <> '' then
+    RaiseException(Problem);
   RemoveAutostart;
   CleanupCom0com;
 end;

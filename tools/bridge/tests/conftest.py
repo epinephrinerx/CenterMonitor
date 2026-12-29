@@ -48,6 +48,19 @@ def _no_network_no_installers(monkeypatch):
     assert attempts == []
 
 
+@pytest.fixture(autouse=True)
+def _reset_quitting():
+    """PHASE13 §11.15: `quitting` is process-wide; a test that quits must not cancel later flashes."""
+    def clear():
+        flag = getattr(sys.modules.get("tools.bridge.shutdown"), "quitting", None)
+        if flag is not None:
+            flag.clear()
+
+    clear()
+    yield
+    clear()
+
+
 # ------------------------------------------------------------- shared BridgeUI
 # §14.23: creating more than ~120 Tk interpreters on new threads in one process stalls Tcl, so tests
 # that are not about UiThread's own lifecycle share one UiThread for the whole session.

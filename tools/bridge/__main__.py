@@ -8,8 +8,10 @@ from pathlib import Path
 
 from . import autostart, config
 from .core import Bridge, overall_color
+from .shutdown import arm_quit_watchdog, quitting
 
 _MUTEX = None
+_MUTEX_LOCK = threading.Lock()
 
 
 def _parser():
@@ -135,7 +137,7 @@ def _start_show_watcher(handle, on_signal):
             return
         stop.set()
         kernel.SetEvent(handle)
-        thread.join(1.0)
+        thread.join(0.5)
         if not thread.is_alive():
             kernel.CloseHandle(handle)
             closed[0] = True
@@ -150,17 +152,25 @@ def _acquire_mutex():
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateMutexW.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p)
     kernel.CreateMutexW.restype = ctypes.c_void_p
-    _MUTEX = kernel.CreateMutexW(None, False, "CenterMonitorBridgeMutex")
-    return bool(_MUTEX and ctypes.get_last_error() != 183)
+    with _MUTEX_LOCK:
+        _MUTEX = kernel.CreateMutexW(None, False, "CenterMonitorBridgeMutex")
+        return bool(_MUTEX and ctypes.get_last_error() != 183)
 
 
 def _release_mutex():
     global _MUTEX
-    if _MUTEX:
+    with _MUTEX_LOCK:    # the main thread and the quit watchdog may both release
+        handle, _MUTEX = _MUTEX, None
+    if handle:
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel.CloseHandle.argtypes = (ctypes.c_void_p,)
-        kernel.CloseHandle(_MUTEX)
-        _MUTEX = None
+        kernel.CloseHandle(handle)
+
+
+def _force_exit():
+    """Clean-up overran QUIT_DEADLINE_S: free the mutex and end the process."""
+    _release_mutex()
+    os._exit(0)
 
 
 def _firmware_dir():
@@ -256,7 +266,7 @@ def main(argv=None):
     from .settings_ui import SettingsWindow
     from .tray import run_tray
     from .ui_thread import UiThread
-    from .updater import CHECKSUM_MESSAGE, UpdateChecker
+    from .updater import CHECKSUM_MESSAGE, UpdateChecker, flash_mutex_active
     current = config.load()
 
     def save_settings(values):
@@ -323,6 +333,24 @@ def main(argv=None):
         if manual.acquire(blocking=False):
             threading.Thread(target=check_worker, name="UpdateManual", daemon=True).start()
 
+    watchdogs = []
+
+    def quit_bridge():
+        watchdogs.append(arm_quit_watchdog(_force_exit))
+        bridge.stop()
+
+    def can_quit():
+        quitting.set()    # first: a flash starting right now must see it
+        if flash_mutex_active():
+            quitting.clear()
+            return False
+        return True
+
+    def quit_refused():
+        from tkinter import messagebox
+        ui.call(lambda root: root.after(0, lambda: messagebox.showwarning(
+            title, "Firmware flashing is in progress. Quit after it finishes.", parent=root)))
+
     checker = UpdateChecker(config.load, on_change=on_change, on_installed=quit_event.set)
     settings = SettingsWindow(config.load, save_settings, bridge, ui=ui, updater=checker)
     flash_window = FlashWindow(bridge, current, _firmware_dir(), ui=ui)
@@ -333,15 +361,18 @@ def main(argv=None):
         checker.start()
         if not args.autostart:
             settings.show()
-        run_tray(bridge, settings.show, bridge.stop, flash_window.show, updater=checker,
-                 on_check=on_check, on_update=lambda: checker.download_and_install(), quit_event=quit_event)
+        run_tray(bridge, settings.show, quit_bridge, flash_window.show, updater=checker,
+                 on_check=on_check, on_update=lambda: checker.download_and_install(), quit_event=quit_event,
+                 can_quit=can_quit, on_quit_refused=quit_refused)
     finally:
         if stop_watcher:
             stop_watcher()
-        checker.stop()
-        ui.stop()
+        checker.stop(timeout=0.8)
+        ui.stop(timeout=1.0)
         bridge.stop()
         _release_mutex()
+        for cancel in watchdogs:
+            cancel()
 
 
 if __name__ == "__main__":

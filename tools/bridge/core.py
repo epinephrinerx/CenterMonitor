@@ -33,6 +33,7 @@ CONNECT_TIMEOUT = 3.0
 LOOPBACK = "127.0.0.1"
 CLIENT_BUFFER_LIMIT = 65536
 CLIENT_STALL_TIMEOUT = 2.0
+STOP_TIMEOUT = 1.0    # total time stop() may block its caller (PHASE13 §11.2)
 
 
 class _AddressLookup:
@@ -258,6 +259,7 @@ class Bridge:
         self._enum_gen = 0
         self._drop_pending = False
         self._sides = {n: self._new_side(n) for n in ("sys", "ai")}
+        self._stopped_ev = None    # the _stop_ev that stop() has already handled
         self.on_cmd_reply = None
 
     @staticmethod
@@ -329,7 +331,15 @@ class Bridge:
             return True
 
     def stop(self):
+        deadline = time.monotonic() + STOP_TIMEOUT
+
+        def left(limit):
+            return max(0.0, min(limit, deadline - time.monotonic()))
+
         with self._lock:
+            if self._stopped_ev is self._stop_ev:
+                return    # already stopped, or another thread is stopping it
+            self._stopped_ev = self._stop_ev
             self._running = False
             self._stop_ev.set()
             if self._detect_cancel is not None:
@@ -337,31 +347,45 @@ class Bridge:
             self._detect_status = None
             if self._board_error == "board not found":
                 self._board_error = None
+            stop_ev = self._stop_ev
             thread = self._thread
             detect_thread = self._detect_thread
             board = self._board
         if isinstance(board, _TcpBoard):
             board.close()  # Interrupt a TCP read/write immediately; connect watches stop_ev.
         if detect_thread and detect_thread is not threading.current_thread():
-            detect_thread.join(timeout=0.5)
+            detect_thread.join(timeout=left(0.5))
         if thread and thread is not threading.current_thread():
-            thread.join(timeout=0.8)
-        if thread is None or not thread.is_alive():
-            self._close_all()
-        # else: the worker closes the ports itself when it exits; start() refuses until then.
-
-    def _close_all(self, keep=()):
+            thread.join(timeout=left(0.8))
         with self._lock:
-            board = self._board
-            self._close_board()
-            detect_alive = self._detect_thread is not None and self._detect_thread.is_alive()
-            if not self._is_open(board) and not self._detect_probing:
+            # A worker still alive closes its ports itself (start() refuses until then).
+            # After a new start() the ports belong to the new run: leave them (PHASE13 §11.16).
+            if self._stop_ev is not stop_ev or (thread is not None and thread.is_alive()):
+                return
+            board, ports = self._detach_ports()
+        # A driver may never return from close(): do it aside and do not wait for long.
+        closer = threading.Thread(target=self._close_detached, args=(stop_ev, board, ports),
+                                  name="BridgeClose", daemon=True)
+        closer.start()
+        closer.join(timeout=left(0.5))
+
+    def _detach_ports(self, keep=()):
+        """Caller holds self._lock. Returns (board, every detached port)."""
+        board, ports = self._detach_board()
+        for name, side in self._sides.items():
+            if name not in keep:
+                ports += self._detach_side(side)
+        return board, ports
+
+    def _close_detached(self, stop_ev, board, ports):
+        """Close outside the lock (PHASE13 §11.1); report it only to the run that owned them."""
+        self._close_ports(ports)
+        with self._lock:
+            if self._stop_ev is stop_ev and not self._is_open(board) and not self._detect_probing:
                 self._pause_changed.set()
-            for name, side in self._sides.items():
-                if name not in keep:
-                    self._close_side(side)
 
     def reconfigure(self, config):
+        found = None
         with self._lock:
             self.config = dict(config)
             self._normalise_board_config(self.config)
@@ -377,7 +401,7 @@ class Bridge:
                 return
             self._sides = {n: self._new_side(n) for n in ("sys", "ai")}
             if self._detect_result is not None:
-                self._close_port(self._detect_result[1])
+                found = self._detect_result[1]
                 self._detect_result = None
             self._detect_ports = None
             self._board_error = None
@@ -385,6 +409,7 @@ class Bridge:
             self._board_buf.clear()
             self._detect_status = None
             self._board_port = None
+        self._close_port(found)
 
     def status(self):
         with self._lock:
@@ -516,32 +541,47 @@ class Bridge:
             except Exception:
                 pass
 
-    def _close_board(self):
-        self._close_port(self._board)
+    # _detach_*: drop the references and hand the ports back, so the caller can close
+    # them without holding self._lock.
+    def _close_ports(self, ports):
+        for port in ports:
+            self._close_port(port)
+
+    def _detach_board(self):
+        board = self._board
+        ports = [board]
         self._board = None
         self._board_port = None
         if self._detect_result is not None:
-            self._close_port(self._detect_result[1])
+            ports.append(self._detect_result[1])
             self._detect_result = None
         self._board_buf.clear()
         self._board_discard = False
+        return board, ports
 
-    def _close_side(self, side):
-        self._close_port(side["handle"])
+    def _detach_side(self, side):
+        ports = [side["handle"]]
         side["handle"] = None
-        self._close_client(side)
-        self._close_port(side["listener"])
+        ports.append(self._detach_client(side))
+        ports.append(side["listener"])
         side["listener"] = None
-        side["open"] = False
+        return ports
 
-    def _close_client(self, side):
-        self._close_port(side["sock"])
+    def _detach_client(self, side):
+        sock = side["sock"]
         side["sock"] = None
         side["open"] = False
         side["buffer"].clear()
         side["discard"] = False
         side["outbuf"].clear()
         side["stall"] = None
+        return sock
+
+    def _close_side(self, side):
+        self._close_ports(self._detach_side(side))
+
+    def _close_client(self, side):
+        self._close_port(self._detach_client(side))
 
     def _listen(self, side):
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -564,7 +604,9 @@ class Bridge:
             self._loop(stop_ev)
         finally:
             with self._lock:
-                self._close_all()
+                board, ports = self._detach_ports()
+            self._close_detached(stop_ev, board, ports)
+            with self._lock:
                 if self._stop_ev is stop_ev:
                     self._running = False
 
@@ -608,28 +650,33 @@ class Bridge:
                     self._close_port(res[1])
                 res = None
             finally:
-                with self._lock:
-                    if probing:
-                        self._detect_probing = False
-                    cancelled = (cancel.is_set() or stop_ev.is_set() or reconfig_ev.is_set() or
-                                 not self._running or self._board_paused or not self._is_auto() or
-                                 self._board is not None or self._detect_result is not None)
-                    if cancelled:
-                        if res is not None:
-                            self._close_port(res[1])
-                    elif probing:
-                        if res is not None:
-                            self._detect_result = res
-                            self._detect_ports = None
-                        else:
-                            self._detect_ports = scanned_ports
-                            if self._drop_pending or has_followup:
-                                self._detect_status = "searching"
-                                if self._board_error == "board not found":
-                                    self._board_error = None
-                            else:
-                                self._detect_status = "not_found"
-                                self._board_error = "board not found"
+                discarded = False
+                while True:
+                    with self._lock:
+                        cancelled = (discarded or cancel.is_set() or stop_ev.is_set() or
+                                     reconfig_ev.is_set() or not self._running or self._board_paused or
+                                     not self._is_auto() or self._board is not None or
+                                     self._detect_result is not None)
+                        if not cancelled or res is None:
+                            # "probing" ends only once a discarded port is closed (pause_board).
+                            if probing:
+                                self._detect_probing = False
+                            if not cancelled and probing:
+                                if res is not None:
+                                    self._detect_result = res
+                                    self._detect_ports = None
+                                else:
+                                    self._detect_ports = scanned_ports
+                                    if self._drop_pending or has_followup:
+                                        self._detect_status = "searching"
+                                        if self._board_error == "board not found":
+                                            self._board_error = None
+                                    else:
+                                        self._detect_status = "not_found"
+                                        self._board_error = "board not found"
+                            break
+                    self._close_port(res[1])
+                    res, discarded = None, True
 
         thread = threading.Thread(target=worker, name="BoardDetect", daemon=True)
         with self._lock:
@@ -685,7 +732,7 @@ class Bridge:
                     # Listeners survive when only board settings changed (PHASE5 §11.4).
                     keep = {n for n, s in self._sides.items()
                             if s["mode"] == "tcp" and self._host_target(n) == ("tcp", s["port"])}
-                    self._close_all(keep)
+                    board, ports = self._detach_ports(keep)
                     self._sides = {n: (self._sides[n] if n in keep else self._new_side(n))
                                    for n in ("sys", "ai")}
                     if self._detect_cancel is not None:
@@ -700,6 +747,7 @@ class Bridge:
                     self._drop_pending = False
                     self._resumed_scan = False
                     self._reconfigure_ev.clear()
+                self._close_detached(stop_ev, board, ports)    # before the new sides reopen them
                 retry = {"board": 0.0, "sys": 0.0, "ai": 0.0}
                 first_scan_pending = True
                 known_ports = None
@@ -717,11 +765,13 @@ class Bridge:
             if self._board_paused:
                 with self._lock:
                     board = self._board
-                    self._close_port(board)
-                    if self._detect_result is not None:
-                        self._close_port(self._detect_result[1])
-                        if not self._is_open(self._detect_result[1]):
-                            self._detect_result = None
+                    found = self._detect_result
+                self._close_port(board)
+                if found is not None:
+                    self._close_port(found[1])
+                with self._lock:
+                    if found is not None and self._detect_result is found and not self._is_open(found[1]):
+                        self._detect_result = None
                     if not self._is_open(board):
                         self._board = None
                         self._board_port = None
@@ -898,7 +948,7 @@ class Bridge:
 
     def _failed_board(self, exc, retry):
         with self._lock:
-            self._close_board()
+            _, ports = self._detach_board()
             self._board_error = str(exc)
             retry["board"] = time.monotonic() + self.reconnect_interval
             if self._is_auto():
@@ -906,6 +956,7 @@ class Bridge:
                 if not self._board_paused:
                     self._detect_status = "searching"
                     self._board_error = None
+        self._close_ports(ports)
 
     def _failed_side(self, side, exc, retry, name):
         self._close_side(side)

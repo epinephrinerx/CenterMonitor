@@ -153,8 +153,11 @@ def app(monkeypatch, main_mod):
             return True
 
     def run_tray(bridge, open_settings, quit_callback, open_flash=None, updater=None,
-                 on_check=None, on_update=None, quit_event=None):
+                 on_check=None, on_update=None, quit_event=None, can_quit=None,
+                 on_quit_refused=None):               # PHASE13 §11.5
         log.append(("run_tray",))
+        state.quit_args = SimpleNamespace(quit_callback=quit_callback, can_quit=can_quit,
+                                          on_quit_refused=on_quit_refused)
         state.tray_kw = dict(updater=updater, on_check=on_check, on_update=on_update,
                              quit_event=quit_event)
         state.tray_args = (open_settings, open_flash)

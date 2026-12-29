@@ -6,6 +6,7 @@ import pystray
 
 from .core import is_active, overall_color
 
+SETUP_JOIN_S = 0.5    # icon.stop() joins the setup thread; pystray's default is 5 s
 _COLORS = {"red": "#d64545", "yellow": "#e2b93b", "green": "#3aa76d"}
 
 
@@ -94,7 +95,7 @@ def _update_suffix(state):
 
 
 def run_tray(bridge, open_settings, quit_callback, open_flash=None, updater=None, on_check=None,
-             on_update=None, quit_event=None):
+             on_update=None, quit_event=None, can_quit=None, on_quit_refused=None):
     initial = bridge.status()
     first_color = overall_color(initial, time.monotonic())
     icon = pystray.Icon("CenterMonitor bridge", _icon_image(first_color), "CenterMonitor bridge")
@@ -123,11 +124,24 @@ def run_tray(bridge, open_settings, quit_callback, open_flash=None, updater=None
         with quit_lock:    # the menu and quit_event may both ask
             if stopping.is_set():
                 return
-            stopping.set()
+            refused = can_quit is not None and not can_quit()
+            if not refused:
+                stopping.set()
+        if refused:
+            if on_quit_refused:
+                on_quit_refused()
+            return
+        # The icon goes first, so a slow clean-up can never leave it on screen.
         try:
-            quit_callback()
-        finally:
+            icon.visible = False
+        except Exception:
+            pass
+        try:
+            icon.SETUP_THREAD_TIMEOUT = SETUP_JOIN_S
             icon.stop()
+        except Exception:
+            pass
+        quit_callback()
 
     def update_text(item):
         release = updater.state()["available"]
@@ -155,10 +169,14 @@ def run_tray(bridge, open_settings, quit_callback, open_flash=None, updater=None
         while not stopping.is_set():
             if quit_event is not None and quit_event.is_set():
                 quit_app(icon, None)
-                break
+                if stopping.is_set():
+                    break
+                quit_event.clear()    # refused (flashing): do not ask again every 0.2 s
             now = time.monotonic()
             status = bridge.status()
             color = overall_color(status, now)
+            if stopping.is_set():    # quitting: leave the hidden icon alone
+                break
             if color != last_color[0]:
                 icon.icon = _icon_image(color)
                 last_color[0] = color
